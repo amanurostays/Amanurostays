@@ -48,6 +48,7 @@ export interface Resident {
   onNotice?: boolean;
   noticeDate?: string;
   expectedCheckoutDate?: string;
+  actualCheckoutDate?: string;
   depositRefunded?: number;
   depositDeductions?: number;
   depositSettlementDate?: string;
@@ -167,6 +168,49 @@ export interface Expense {
   recordedBy?: string;
 }
 
+export interface RecurringBill {
+  id: string;
+  branchId: string;
+  category: ExpenseCategory;
+  provider: string; // e.g. "KSEB", "Kerala Vision Wi-Fi", "KWA Water"
+  accountRef?: string; // Consumer no. / Subscriber ID
+  expectedAmount: number;
+  dueDay: number; // 1–28 of each month
+  autoPayEnabled: boolean; // Informational flag (UPI AutoPay / bank mandate)
+  paymentMode: "UPI AutoPay" | "Bank Mandate" | "Manual UPI" | "Cash" | "Bank Transfer";
+  lastPaidMonth?: string; // YYYY-MM
+  lastPaidDate?: string; // YYYY-MM-DD
+  notes?: string;
+  active: boolean;
+}
+
+export const WEEKDAYS = [
+  "Sun",
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+] as const;
+
+export type Weekday = (typeof WEEKDAYS)[number];
+
+export interface StaffSchedule {
+  id: string;
+  staffName: string;
+  role: string; // e.g. "Cleaning Staff", "Housekeeping", "Caretaker", "Cook"
+  phone: string;
+  whatsapp?: string;
+  branchId: string;
+  days: Weekday[]; // e.g. ["Mon", "Wed", "Fri"]
+  timeSlot: string; // e.g. "09:00 AM - 12:00 PM"
+  tasks: string; // e.g. "Common area, bathrooms, corridors"
+  active: boolean;
+  lastCompletedDates?: string[]; // YYYY-MM-DD[]
+  notes?: string;
+}
+
 export const INITIAL_BRANCHES: PGBranch[] = [
   {
     id: "palayam-hub",
@@ -271,6 +315,8 @@ const STORAGE_KEYS = {
   EXPENSES: "amanuro_expenses",
   TICKETS: "amanuro_tickets",
   ONBOARDING: "amanuro_onboarding",
+  RECURRING_BILLS: "amanuro_recurring_bills",
+  STAFF_SCHEDULES: "amanuro_staff_schedules",
 };
 
 export class OperationsStore {
@@ -849,6 +895,7 @@ export class OperationsStore {
     this.updateResident(resident.id, {
       status: "Checked Out",
       onNotice: false,
+      actualCheckoutDate: dateToday,
       advanceStatus: "Refunded",
       depositRefunded: params.refundAmount,
       depositDeductions: params.deductionAmount,
@@ -1137,5 +1184,320 @@ export class OperationsStore {
       `"${e.recordedBy || ""}"`,
     ]);
     return [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+  }
+
+  // --- Police Verification & Stay Register ---
+  static calculateStayDays(
+    admissionDate: string,
+    checkoutDate?: string,
+    asOfDate?: string
+  ): number {
+    if (!admissionDate) return 0;
+    const start = new Date(admissionDate + "T00:00:00");
+    const endStr = checkoutDate || asOfDate || new Date().toISOString().slice(0, 10);
+    const end = new Date(endStr + "T00:00:00");
+    const diffMs = end.getTime() - start.getTime();
+    return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)) + 1);
+  }
+
+  static getResidentsInDateRange(
+    fromDate: string,
+    toDate: string,
+    branchId?: string
+  ): Resident[] {
+    const list = this.getResidents(branchId);
+    const today = new Date().toISOString().slice(0, 10);
+    return list
+      .filter((r) => {
+        if (!r.admissionDate) return false;
+        const entry = r.admissionDate;
+        const exit =
+          r.actualCheckoutDate ||
+          r.depositSettlementDate ||
+          (r.status === "Checked Out" ? r.expectedCheckoutDate || today : today);
+        // Stay overlaps [fromDate, toDate] if entry <= toDate && exit >= fromDate
+        return entry <= toDate && exit >= fromDate;
+      })
+      .sort((a, b) => a.admissionDate.localeCompare(b.admissionDate));
+  }
+
+  static exportPoliceVerificationCSV(
+    fromDate: string,
+    toDate: string,
+    branchId?: string
+  ): string {
+    const branches = this.getBranches();
+    const list = this.getResidentsInDateRange(fromDate, toDate, branchId);
+    const headers = [
+      "Sl No",
+      "Full Name",
+      "Permanent Address",
+      "ID Type",
+      "ID / Aadhaar Number",
+      "Contact Number",
+      "PG Branch",
+      "Room",
+      "Date of Entry",
+      "Date of Exit",
+      "Status",
+    ];
+    const rows = list.map((r, idx) => {
+      const branchName =
+        branches.find((b) => b.id === r.branchId)?.locality || r.branchId;
+      const exitDate =
+        r.actualCheckoutDate ||
+        r.depositSettlementDate ||
+        (r.status === "Checked Out" ? r.expectedCheckoutDate || "Checked Out" : "Currently Staying");
+      return [
+        idx + 1,
+        `"${(r.name || "").replace(/"/g, '""')}"`,
+        `"${(r.permanentAddress || "Not Recorded").replace(/"/g, '""')}"`,
+        `"${r.idType || "Aadhaar Card"}"`,
+        `"${r.idNumber || "Pending"}"`,
+        `"${r.phone || ""}"`,
+        `"${branchName}"`,
+        `"${r.roomNo || ""}${r.bedNo ? ` / ${r.bedNo}` : ""}"`,
+        r.admissionDate || "",
+        `"${exitDate}"`,
+        r.status,
+      ];
+    });
+    return [headers.join(","), ...rows.map((row) => row.join(","))].join("\n");
+  }
+
+  static exportBillingRegisterCSV(
+    fromDate: string,
+    toDate: string,
+    branchId?: string
+  ): string {
+    const branches = this.getBranches();
+    const list = this.getResidentsInDateRange(fromDate, toDate, branchId);
+    const headers = [
+      "Sl No",
+      "Full Name",
+      "Contact Number",
+      "PG Branch",
+      "Room",
+      "Date of Entry",
+      "Date of Exit",
+      "Days Stayed",
+      "Monthly Rent (₹)",
+      "Security Deposit (₹)",
+      "Advance Paid (₹)",
+      "Status",
+      "Payment Status",
+      "Last Paid Month",
+    ];
+    const rows = list.map((r, idx) => {
+      const branchName =
+        branches.find((b) => b.id === r.branchId)?.locality || r.branchId;
+      const exitDate =
+        r.actualCheckoutDate ||
+        r.depositSettlementDate ||
+        (r.status === "Checked Out" ? r.expectedCheckoutDate || "" : "");
+      const daysStayed = this.calculateStayDays(
+        r.admissionDate,
+        exitDate || undefined,
+        toDate
+      );
+      return [
+        idx + 1,
+        `"${(r.name || "").replace(/"/g, '""')}"`,
+        `"${r.phone || ""}"`,
+        `"${branchName}"`,
+        `"${r.roomNo || ""}${r.bedNo ? ` / ${r.bedNo}` : ""}"`,
+        r.admissionDate || "",
+        `"${exitDate || "Active"}"`,
+        daysStayed,
+        r.monthlyRent || 0,
+        r.securityDeposit || 0,
+        r.advancePaid || 0,
+        r.status,
+        r.paymentStatus || "Pending",
+        `"${r.lastPaidMonth || "N/A"}"`,
+      ];
+    });
+    return [headers.join(","), ...rows.map((row) => row.join(","))].join("\n");
+  }
+
+  // --- Recurring Utility Bills & Expense Automation ---
+  static getRecurringBills(branchId?: string): RecurringBill[] {
+    if (!this.isClient()) return [];
+    const data = localStorage.getItem(STORAGE_KEYS.RECURRING_BILLS);
+    let list: RecurringBill[] = [];
+    if (data) {
+      try {
+        list = JSON.parse(data);
+      } catch {
+        list = [];
+      }
+    }
+    if (branchId && branchId !== "all") {
+      return list.filter((b) => b.branchId === branchId);
+    }
+    return list;
+  }
+
+  static addRecurringBill(bill: Omit<RecurringBill, "id">): RecurringBill {
+    const list = this.getRecurringBills();
+    const newBill: RecurringBill = {
+      ...bill,
+      id: "rec-" + Date.now(),
+      expectedAmount: Number(bill.expectedAmount) || 0,
+      dueDay: Math.min(28, Math.max(1, Number(bill.dueDay) || 1)),
+    };
+    list.unshift(newBill);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.RECURRING_BILLS, JSON.stringify(list));
+    }
+    return newBill;
+  }
+
+  static updateRecurringBill(
+    id: string,
+    updates: Partial<RecurringBill>
+  ): RecurringBill | null {
+    const list = this.getRecurringBills();
+    const index = list.findIndex((b) => b.id === id);
+    if (index !== -1) {
+      list[index] = { ...list[index], ...updates };
+      if (this.isClient()) {
+        localStorage.setItem(STORAGE_KEYS.RECURRING_BILLS, JSON.stringify(list));
+      }
+      return list[index];
+    }
+    return null;
+  }
+
+  static deleteRecurringBill(id: string): void {
+    const list = this.getRecurringBills().filter((b) => b.id !== id);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.RECURRING_BILLS, JSON.stringify(list));
+    }
+  }
+
+  static getRecurringBillStatus(
+    bill: RecurringBill,
+    refDate?: Date
+  ): "Paid" | "Overdue" | "Due Soon" | "Upcoming" | "Paused" {
+    if (!bill.active) return "Paused";
+    const now = refDate || new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    if (bill.lastPaidMonth === currentMonth) return "Paid";
+    const dayOfMonth = now.getDate();
+    if (dayOfMonth > bill.dueDay) return "Overdue";
+    if (bill.dueDay - dayOfMonth <= 5) return "Due Soon";
+    return "Upcoming";
+  }
+
+  static markRecurringBillPaid(params: {
+    billId: string;
+    amount?: number;
+    paidDate?: string;
+    recordedBy?: string;
+    notes?: string;
+  }): Expense | null {
+    const list = this.getRecurringBills();
+    const bill = list.find((b) => b.id === params.billId);
+    if (!bill) return null;
+
+    const paidDate = params.paidDate || new Date().toISOString().slice(0, 10);
+    const paidMonth = paidDate.slice(0, 7); // YYYY-MM
+    const amount = Number(params.amount ?? bill.expectedAmount) || 0;
+
+    const expense = this.addExpense({
+      branchId: bill.branchId,
+      category: bill.category,
+      amount,
+      expenseDate: paidDate,
+      paidTo: bill.provider,
+      description: `[Recurring] ${bill.provider}${bill.accountRef ? ` (${bill.accountRef})` : ""} — ${paidMonth}${params.notes ? ` • ${params.notes}` : ""}`,
+      recordedBy: params.recordedBy || "Auto-Tracker / Admin",
+    });
+
+    this.updateRecurringBill(bill.id, {
+      lastPaidMonth: paidMonth,
+      lastPaidDate: paidDate,
+    });
+
+    return expense;
+  }
+
+  // --- Cleaning Staff & Employee Roster / Reminders ---
+  static getStaffSchedules(branchId?: string): StaffSchedule[] {
+    if (!this.isClient()) return [];
+    const data = localStorage.getItem(STORAGE_KEYS.STAFF_SCHEDULES);
+    let list: StaffSchedule[] = [];
+    if (data) {
+      try {
+        list = JSON.parse(data);
+      } catch {
+        list = [];
+      }
+    }
+    if (branchId && branchId !== "all") {
+      return list.filter((s) => s.branchId === branchId);
+    }
+    return list;
+  }
+
+  static addStaffSchedule(
+    schedule: Omit<StaffSchedule, "id">
+  ): StaffSchedule {
+    const list = this.getStaffSchedules();
+    const newSchedule: StaffSchedule = {
+      ...schedule,
+      id: "stf-" + Date.now(),
+      lastCompletedDates: schedule.lastCompletedDates || [],
+    };
+    list.unshift(newSchedule);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.STAFF_SCHEDULES, JSON.stringify(list));
+    }
+    return newSchedule;
+  }
+
+  static updateStaffSchedule(
+    id: string,
+    updates: Partial<StaffSchedule>
+  ): StaffSchedule | null {
+    const list = this.getStaffSchedules();
+    const index = list.findIndex((s) => s.id === id);
+    if (index !== -1) {
+      list[index] = { ...list[index], ...updates };
+      if (this.isClient()) {
+        localStorage.setItem(STORAGE_KEYS.STAFF_SCHEDULES, JSON.stringify(list));
+      }
+      return list[index];
+    }
+    return null;
+  }
+
+  static deleteStaffSchedule(id: string): void {
+    const list = this.getStaffSchedules().filter((s) => s.id !== id);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.STAFF_SCHEDULES, JSON.stringify(list));
+    }
+  }
+
+  static toggleStaffDutyDone(id: string, dateStr?: string): StaffSchedule | null {
+    const targetDate = dateStr || new Date().toISOString().slice(0, 10);
+    const list = this.getStaffSchedules();
+    const schedule = list.find((s) => s.id === id);
+    if (!schedule) return null;
+
+    const existing = schedule.lastCompletedDates || [];
+    const updatedDates = existing.includes(targetDate)
+      ? existing.filter((d) => d !== targetDate)
+      : [...existing, targetDate];
+
+    return this.updateStaffSchedule(id, { lastCompletedDates: updatedDates });
+  }
+
+  static getTodayStaffSchedules(branchId?: string): StaffSchedule[] {
+    const todayWeekday = WEEKDAYS[new Date().getDay()];
+    return this.getStaffSchedules(branchId).filter(
+      (s) => s.active && s.days.includes(todayWeekday)
+    );
   }
 }

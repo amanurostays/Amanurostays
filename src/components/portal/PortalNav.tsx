@@ -21,6 +21,8 @@ import {
   Wrench,
   UserPlus,
   TrendingUp,
+  ClipboardList,
+  CalendarCheck,
 } from "lucide-react";
 import { OperationsStore, PGBranch, PortalUser } from "@/lib/operations-store";
 
@@ -56,6 +58,19 @@ export default function PortalNav({
       label: "Residents",
       href: "/portal/residents",
       icon: Users,
+      roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
+    },
+    {
+      label: "Stay Register",
+      href: "/portal/register",
+      icon: ClipboardList,
+      roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
+      badge: "Police",
+    },
+    {
+      label: "Staff Roster",
+      href: "/portal/roster",
+      icon: CalendarCheck,
       roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
     },
     {

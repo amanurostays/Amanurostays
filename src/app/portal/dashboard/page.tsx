@@ -22,6 +22,9 @@ import {
   Wrench,
   UserPlus,
   AlertTriangle,
+  ClipboardList,
+  CalendarCheck,
+  RefreshCw,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -40,6 +43,9 @@ export default function DashboardOverviewPage() {
   const [recentExpenses, setRecentExpenses] = useState(() => OperationsStore.getExpenses("all"));
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [pendingAppsCount, setPendingAppsCount] = useState(0);
+  const [dueBillsCount, setDueBillsCount] = useState(0);
+  const [todayStaffCount, setTodayStaffCount] = useState(0);
+  const [todayStaffDoneCount, setTodayStaffDoneCount] = useState(0);
   const [upcomingVacancies, setUpcomingVacancies] = useState<ReturnType<typeof OperationsStore.getUpcomingVacancies>>([]);
   const [copiedAlert, setCopiedAlert] = useState(false);
 
@@ -60,6 +66,19 @@ export default function DashboardOverviewPage() {
     setBranches(OperationsStore.getBranches());
     setOpenTicketsCount(OperationsStore.getTickets(branch, "Reported").length);
     setPendingAppsCount(OperationsStore.getOnboardingApplications(branch, "Pending Review").length);
+    const bills = OperationsStore.getRecurringBills(branch);
+    setDueBillsCount(
+      bills.filter((b) => {
+        const s = OperationsStore.getRecurringBillStatus(b);
+        return s === "Overdue" || s === "Due Soon";
+      }).length
+    );
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStaff = OperationsStore.getTodayStaffSchedules(branch);
+    setTodayStaffCount(todayStaff.length);
+    setTodayStaffDoneCount(
+      todayStaff.filter((s) => (s.lastCompletedDates || []).includes(todayStr)).length
+    );
     setUpcomingVacancies(OperationsStore.getUpcomingVacancies());
   };
 
@@ -153,6 +172,81 @@ export default function DashboardOverviewPage() {
               <span>{copiedAlert ? "Exported!" : "Export CSV"}</span>
             </button>
           </div>
+        </div>
+
+        {/* Operations Quick-Access & Daily Reminders */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Link
+            href="/portal/register"
+            className="bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 transition group"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+                <ClipboardList className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white group-hover:text-emerald-300 transition">
+                  Police Verification Register
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Date-range stay list & clean export (no payments)
+                </p>
+              </div>
+            </div>
+            <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 shrink-0" />
+          </Link>
+
+          <Link
+            href="/portal/expenses?tab=recurring"
+            className={`bg-slate-900/90 hover:bg-slate-900 border rounded-2xl p-4 flex items-center justify-between gap-3 transition group ${
+              dueBillsCount > 0 ? "border-rose-500/50" : "border-slate-800 hover:border-amber-400/40"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  dueBillsCount > 0
+                    ? "bg-rose-500/15 text-rose-400"
+                    : "bg-amber-400/10 text-amber-400"
+                }`}
+              >
+                <RefreshCw className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white group-hover:text-amber-300 transition">
+                  Recurring Bills (Wi-Fi / KSEB)
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {dueBillsCount > 0
+                    ? `${dueBillsCount} bill${dueBillsCount > 1 ? "s" : ""} due soon or overdue`
+                    : "Track monthly utility & autopay schedules"}
+                </p>
+              </div>
+            </div>
+            <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-amber-400 shrink-0" />
+          </Link>
+
+          <Link
+            href="/portal/roster"
+            className="bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-sky-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 transition group"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center shrink-0">
+                <CalendarCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white group-hover:text-sky-300 transition">
+                  Today&apos;s Staff & Cleaning Duty
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {todayStaffCount > 0
+                    ? `${todayStaffDoneCount}/${todayStaffCount} completed today • WhatsApp reminders`
+                    : "Set cleaning schedules & daily reminders"}
+                </p>
+              </div>
+            </div>
+            <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-sky-400 shrink-0" />
+          </Link>
         </div>
 
         {/* Executive KPI Grid (5 Cards) */}
