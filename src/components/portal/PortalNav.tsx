@@ -23,8 +23,12 @@ import {
   TrendingUp,
   ClipboardList,
   CalendarCheck,
+  BedDouble,
+  PackageCheck,
+  Cloud,
 } from "lucide-react";
 import { OperationsStore, PGBranch, PortalUser } from "@/lib/operations-store";
+import { isSupabaseConfigured } from "@/lib/supabase";
 
 interface PortalNavProps {
   selectedBranch: string;
@@ -42,10 +46,23 @@ export default function PortalNav({
   const pathname = usePathname();
   const router = useRouter();
   const [branches, setBranches] = useState<PGBranch[]>([]);
+  const [cloudStatus, setCloudStatus] = useState<"local" | "syncing" | "synced" | "error">("local");
 
   useEffect(() => {
     setBranches(OperationsStore.getBranches());
   }, [pathname]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) {
+      setCloudStatus("local");
+      return;
+    }
+    setCloudStatus("syncing");
+    OperationsStore.hydrateFromSupabase().then((res) => {
+      setCloudStatus(res.ok ? "synced" : "error");
+      setBranches(OperationsStore.getBranches());
+    });
+  }, []);
 
   const navItems = [
     {
@@ -61,6 +78,13 @@ export default function PortalNav({
       roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
     },
     {
+      label: "Rooms & Grid",
+      href: "/portal/rooms",
+      icon: BedDouble,
+      roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
+      badge: "Grid",
+    },
+    {
       label: "Stay Register",
       href: "/portal/register",
       icon: ClipboardList,
@@ -71,6 +95,12 @@ export default function PortalNav({
       label: "Staff Roster",
       href: "/portal/roster",
       icon: CalendarCheck,
+      roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
+    },
+    {
+      label: "Assets",
+      href: "/portal/assets",
+      icon: PackageCheck,
       roles: ["PARTNER_OWNER", "STAFF_CARETAKER"],
     },
     {
@@ -187,6 +217,32 @@ export default function PortalNav({
 
           {/* Branch Selector & User Profile */}
           <div className="flex items-center gap-2 sm:gap-3">
+            {/* Cloud Sync Indicator */}
+            <Link
+              href="/portal/setup"
+              className={`hidden md:inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border transition ${
+                cloudStatus === "synced"
+                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                  : cloudStatus === "syncing"
+                  ? "bg-sky-500/10 text-sky-300 border-sky-500/30"
+                  : cloudStatus === "error"
+                  ? "bg-amber-500/10 text-amber-300 border-amber-500/30"
+                  : "bg-slate-800 text-slate-400 border-slate-700"
+              }`}
+              title="Open Cloud DB Sync Settings"
+            >
+              <Cloud className="w-3 h-3" />
+              <span>
+                {cloudStatus === "synced"
+                  ? "Cloud Synced"
+                  : cloudStatus === "syncing"
+                  ? "Syncing..."
+                  : cloudStatus === "error"
+                  ? "Setup SQL"
+                  : "Local"}
+              </span>
+            </Link>
+
             {/* Dynamic PG Branch Dropdown */}
             <div className="relative">
               <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">

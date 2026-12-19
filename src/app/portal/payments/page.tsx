@@ -15,6 +15,7 @@ import {
   Wallet,
   X,
   FileText,
+  Send,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -24,6 +25,7 @@ import {
   Resident,
   PortalUser,
 } from "@/lib/operations-store";
+import { SYNC_EVENT } from "@/lib/supabase-sync";
 
 function PaymentsContent() {
   const searchParams = useSearchParams();
@@ -36,23 +38,35 @@ function PaymentsContent() {
   const [payments, setPayments] = useState<RentPayment[]>(() => OperationsStore.getPayments("all"));
   const [residents, setResidents] = useState<Resident[]>(() => OperationsStore.getResidents("all"));
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showReminderModal, setShowReminderModal] = useState(false);
+  const [upiId, setUpiId] = useState("amanurostays@upi");
+  const [reminderResidentId, setReminderResidentId] = useState("");
+  const [reminderTarget, setReminderTarget] = useState<"resident" | "guardian">("resident");
+  const [reminderAmount, setReminderAmount] = useState(0);
+  const [reminderMonth, setReminderMonth] = useState("December 2026");
 
   // New Payment Form
   const [formData, setFormData] = useState({
     residentId: preselectedResidentId,
     amount: 4500,
     paymentDate: "",
-    monthFor: "November 2026",
+    monthFor: "December 2026",
     paymentMode: "UPI" as const,
     transactionRef: "",
     notes: "",
   });
 
   useEffect(() => {
+    const now = new Date();
+    const label = now.toLocaleString("en-IN", { month: "long", year: "numeric" });
     setFormData((prev) => ({
       ...prev,
-      paymentDate: prev.paymentDate || new Date().toISOString().slice(0, 10),
+      paymentDate: prev.paymentDate || now.toISOString().slice(0, 10),
+      monthFor: label,
     }));
+    setReminderMonth(label);
+    const savedUpi = localStorage.getItem("amanuro_upi_id");
+    if (savedUpi) setUpiId(savedUpi);
   }, []);
 
   useEffect(() => {
@@ -62,6 +76,9 @@ function PaymentsContent() {
     } else {
       loadData(selectedBranch);
     }
+    const onSync = () => loadData(selectedBranch);
+    window.addEventListener(SYNC_EVENT, onSync);
+    return () => window.removeEventListener(SYNC_EVENT, onSync);
   }, [selectedBranch, currentUser]);
 
   useEffect(() => {
@@ -119,7 +136,27 @@ function PaymentsContent() {
   };
 
   const filteredPayments = payments.filter((p) => {
-    return (
+    const getPaymentReminderUrl = () => {
+    const r = residents.find((res) => res.id === reminderResidentId);
+    if (!r) return "#";
+    const targetPhone =
+      reminderTarget === "guardian" && r.emergencyContactPhone
+        ? r.emergencyContactPhone
+        : r.whatsapp || r.phone;
+    const digits = targetPhone.replace(/\D/g, "");
+    const cleanPhone = digits.startsWith("91") ? digits : `91${digits}`;
+    const branchName =
+      branches.find((b) => b.id === r.branchId)?.name.replace("Amanuro Stays - ", "") || r.branchId;
+    const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent("Amanuro Stays")}&am=${reminderAmount}&cu=INR&tn=${encodeURIComponent(`Rent ${reminderMonth} ${r.name}`)}`;
+    const greeting =
+      reminderTarget === "guardian"
+        ? `Dear ${r.emergencyContactName || "Parent/Guardian"}`
+        : `Dear ${r.name}`;
+    const msg = `*Amanuro Stays — Rent Payment Reminder*\n\n${greeting},\nThis is a friendly reminder that rent for *${r.name}* (${branchName}, Room ${r.roomNo}) for *${reminderMonth}* has a pending balance of *₹${reminderAmount.toLocaleString("en-IN")}*.\n\nUPI ID: *${upiId}*\nDirect UPI Pay Link: ${upiLink}\n\nPlease share the screenshot after payment. Thank you!`;
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+  };
+
+  return (
       p.residentName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.monthFor.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (p.transactionRef && p.transactionRef.toLowerCase().includes(searchQuery.toLowerCase()))
@@ -139,6 +176,26 @@ function PaymentsContent() {
 
     const msg = `*Amanuro Stays Rent Receipt*\n\nDear ${payment.residentName},\nWe have successfully received your payment of *₹${payment.amount.toLocaleString("en-IN")}* for *${payment.monthFor}*.\n\n• PG Branch: ${branchName}\n• Date: ${payment.paymentDate}\n• Mode: ${payment.paymentMode}\n• Ref ID: ${payment.transactionRef || "N/A"}\n\nThank you for choosing Amanuro Stays!`;
 
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+  };
+
+  const getPaymentReminderUrl = () => {
+    const r = residents.find((res) => res.id === reminderResidentId);
+    if (!r) return "#";
+    const targetPhone =
+      reminderTarget === "guardian" && r.emergencyContactPhone
+        ? r.emergencyContactPhone
+        : r.whatsapp || r.phone;
+    const digits = targetPhone.replace(/\D/g, "");
+    const cleanPhone = digits.startsWith("91") ? digits : `91${digits}`;
+    const branchName =
+      branches.find((b) => b.id === r.branchId)?.name.replace("Amanuro Stays - ", "") || r.branchId;
+    const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent("Amanuro Stays")}&am=${reminderAmount}&cu=INR&tn=${encodeURIComponent(`Rent ${reminderMonth} ${r.name}`)}`;
+    const greeting =
+      reminderTarget === "guardian"
+        ? `Dear ${r.emergencyContactName || "Parent/Guardian"}`
+        : `Dear ${r.name}`;
+    const msg = `*Amanuro Stays — Rent Payment Reminder*\n\n${greeting},\nThis is a friendly reminder that rent for *${r.name}* (${branchName}, Room ${r.roomNo}) for *${reminderMonth}* has a pending balance of *₹${reminderAmount.toLocaleString("en-IN")}*.\n\nUPI ID: *${upiId}*\nDirect UPI Pay Link: ${upiLink}\n\nPlease share the screenshot after payment. Thank you!`;
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
   };
 
@@ -164,7 +221,14 @@ function PaymentsContent() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowReminderModal(true)}
+              className="bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/30 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              <span>Share Dues Link</span>
+            </button>
             <button
               onClick={() => setShowAddModal(true)}
               className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
@@ -226,13 +290,38 @@ function PaymentsContent() {
                   const branchObj = branches.find((b) => b.id === p.branchId);
                   const branchLabel = branchObj?.name.replace("Amanuro Stays - ", "") || p.branchId;
 
-                  return (
+                  const getPaymentReminderUrl = () => {
+    const r = residents.find((res) => res.id === reminderResidentId);
+    if (!r) return "#";
+    const targetPhone =
+      reminderTarget === "guardian" && r.emergencyContactPhone
+        ? r.emergencyContactPhone
+        : r.whatsapp || r.phone;
+    const digits = targetPhone.replace(/\D/g, "");
+    const cleanPhone = digits.startsWith("91") ? digits : `91${digits}`;
+    const branchName =
+      branches.find((b) => b.id === r.branchId)?.name.replace("Amanuro Stays - ", "") || r.branchId;
+    const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent("Amanuro Stays")}&am=${reminderAmount}&cu=INR&tn=${encodeURIComponent(`Rent ${reminderMonth} ${r.name}`)}`;
+    const greeting =
+      reminderTarget === "guardian"
+        ? `Dear ${r.emergencyContactName || "Parent/Guardian"}`
+        : `Dear ${r.name}`;
+    const msg = `*Amanuro Stays — Rent Payment Reminder*\n\n${greeting},\nThis is a friendly reminder that rent for *${r.name}* (${branchName}, Room ${r.roomNo}) for *${reminderMonth}* has a pending balance of *₹${reminderAmount.toLocaleString("en-IN")}*.\n\nUPI ID: *${upiId}*\nDirect UPI Pay Link: ${upiLink}\n\nPlease share the screenshot after payment. Thank you!`;
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+  };
+
+  return (
                     <tr key={p.id} className="hover:bg-slate-800/40 transition">
                       <td className="py-3 px-4 font-semibold text-white">{p.residentName}</td>
                       <td className="py-3 px-4 text-slate-300">{branchLabel}</td>
                       <td className="py-3 px-4 font-medium text-amber-300">{p.monthFor}</td>
                       <td className="py-3 px-4 font-bold text-emerald-400 text-sm">
-                        ₹{p.amount.toLocaleString("en-IN")}
+                        <div>₹{p.amount.toLocaleString("en-IN")}</div>
+                        {p.isPartial && Number(p.balanceRemaining || 0) > 0 && (
+                          <span className="text-[10px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 rounded-full inline-block mt-0.5">
+                            Partial • ₹{Number(p.balanceRemaining).toLocaleString("en-IN")} due
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-slate-300">
                         <span className="font-medium bg-slate-800 px-2 py-0.5 rounded text-[11px] mr-1.5">
@@ -317,7 +406,27 @@ function PaymentsContent() {
                       "Amanuro Stays - ",
                       ""
                     );
-                    return (
+                    const getPaymentReminderUrl = () => {
+    const r = residents.find((res) => res.id === reminderResidentId);
+    if (!r) return "#";
+    const targetPhone =
+      reminderTarget === "guardian" && r.emergencyContactPhone
+        ? r.emergencyContactPhone
+        : r.whatsapp || r.phone;
+    const digits = targetPhone.replace(/\D/g, "");
+    const cleanPhone = digits.startsWith("91") ? digits : `91${digits}`;
+    const branchName =
+      branches.find((b) => b.id === r.branchId)?.name.replace("Amanuro Stays - ", "") || r.branchId;
+    const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent("Amanuro Stays")}&am=${reminderAmount}&cu=INR&tn=${encodeURIComponent(`Rent ${reminderMonth} ${r.name}`)}`;
+    const greeting =
+      reminderTarget === "guardian"
+        ? `Dear ${r.emergencyContactName || "Parent/Guardian"}`
+        : `Dear ${r.name}`;
+    const msg = `*Amanuro Stays — Rent Payment Reminder*\n\n${greeting},\nThis is a friendly reminder that rent for *${r.name}* (${branchName}, Room ${r.roomNo}) for *${reminderMonth}* has a pending balance of *₹${reminderAmount.toLocaleString("en-IN")}*.\n\nUPI ID: *${upiId}*\nDirect UPI Pay Link: ${upiLink}\n\nPlease share the screenshot after payment. Thank you!`;
+    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+  };
+
+  return (
                       <option key={r.id} value={r.id}>
                         {r.name} (Room {r.roomNo} • {branchShort}) - ₹{r.monthlyRent}
                       </option>
@@ -414,6 +523,120 @@ function PaymentsContent() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Share Payment Reminder Link Modal */}
+      {showReminderModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl relative space-y-4">
+            <button onClick={() => setShowReminderModal(false)} className="absolute top-5 right-5 text-slate-400 hover:text-white">
+              <X className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Send className="w-5 h-5 text-amber-400" />
+                <span>Share Payment Reminder Link</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Generate a WhatsApp message with pending balance &amp; direct UPI pay link (no app required).
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-slate-300 font-semibold block mb-1">Select Resident</label>
+                <select
+                  value={reminderResidentId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setReminderResidentId(id);
+                    const bal = OperationsStore.getPendingBalanceForMonth(id, reminderMonth);
+                    setReminderAmount(bal.balanceRemaining);
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                >
+                  <option value="">-- Choose Resident --</option>
+                  {residents
+                    .filter((r) => r.status !== "Checked Out")
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} (Room {r.roomNo} • Rent ₹{r.monthlyRent})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">For Month</label>
+                  <input
+                    type="text"
+                    value={reminderMonth}
+                    onChange={(e) => setReminderMonth(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">Due Amount (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={reminderAmount}
+                    onChange={(e) => setReminderAmount(Number(e.target.value))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs text-slate-300 font-semibold block mb-1">Send To</label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReminderTarget("resident")}
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                      reminderTarget === "resident" ? "bg-amber-500 text-slate-950 border-amber-400" : "bg-slate-950 text-slate-400 border-slate-800"
+                    }`}
+                  >
+                    Resident
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReminderTarget("guardian")}
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                      reminderTarget === "guardian" ? "bg-amber-500 text-slate-950 border-amber-400" : "bg-slate-950 text-slate-400 border-slate-800"
+                    }`}
+                  >
+                    Guardian / Emergency
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="text-xs text-slate-300 font-semibold block mb-1">Your UPI ID</label>
+                <input
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => {
+                    setUpiId(e.target.value);
+                    localStorage.setItem("amanuro_upi_id", e.target.value);
+                  }}
+                  placeholder="amanurostays@okaxis"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <a
+                href={getPaymentReminderUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold transition ${
+                  reminderResidentId && reminderAmount > 0
+                    ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                    : "bg-slate-800 text-slate-500 pointer-events-none"
+                }`}
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Send WhatsApp Payment Link</span>
+              </a>
+            </div>
           </div>
         </div>
       )}

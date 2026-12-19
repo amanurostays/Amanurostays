@@ -1,4 +1,11 @@
 // Amanuro Operations Store & Supabase Data Layer
+import {
+  upsertRowAsync,
+  deleteRowAsync,
+  pullAllFromSupabase,
+  pushAllToSupabase,
+  type SyncResult,
+} from "./supabase-sync";
 
 export type UserRole = "PARTNER_OWNER" | "STAFF_CARETAKER";
 
@@ -22,6 +29,17 @@ export interface PGBranch {
   status: "Active" | "Coming Soon";
 }
 
+export interface TransferRecord {
+  date: string;
+  fromBranchId: string;
+  fromRoom: string;
+  fromBed: string;
+  toBranchId: string;
+  toRoom: string;
+  toBed: string;
+  notes?: string;
+}
+
 export interface Resident {
   id: string;
   branchId: string;
@@ -36,7 +54,7 @@ export interface Resident {
   advancePaid: number; // Actual advance collected
   advanceStatus?: "Paid" | "Partial" | "Pending" | "Refunded" | "Adjusted";
   advanceDate?: string;
-  status: "Active" | "Notice" | "Checked Out";
+  status: "Active" | "Notice" | "On Hold" | "Checked Out";
   idProofUrl?: string; // photo/scan of ID card
   idType?: string; // e.g. "Aadhaar Card", "Driving License", "Passport", "Voter ID"
   idNumber?: string; // e.g. "9876 5432 1098"
@@ -49,6 +67,12 @@ export interface Resident {
   noticeDate?: string;
   expectedCheckoutDate?: string;
   actualCheckoutDate?: string;
+  holdStartDate?: string;
+  holdReason?: string;
+  agreementAccepted?: boolean;
+  agreementAcceptedAt?: string;
+  agreementSignature?: string;
+  transferHistory?: TransferRecord[];
   depositRefunded?: number;
   depositDeductions?: number;
   depositSettlementDate?: string;
@@ -56,7 +80,7 @@ export interface Resident {
   notes?: string;
   lastPaymentDate?: string;
   lastPaidMonth?: string;
-  paymentStatus?: "Paid" | "Pending" | "Overdue";
+  paymentStatus?: "Paid" | "Partial" | "Pending" | "Overdue" | "On Hold";
 }
 
 export type TicketCategory =
@@ -111,6 +135,9 @@ export interface OnboardingApplication {
   monthlyRent?: number;
   securityDeposit?: number;
   advancePaid?: number;
+  rulesAccepted?: boolean;
+  rulesAcceptedAt?: string;
+  signatureName?: string;
   notes?: string;
 }
 
@@ -125,6 +152,8 @@ export interface RentPayment {
   paymentMode: "UPI" | "Cash" | "Bank Transfer";
   transactionRef?: string;
   notes?: string;
+  isPartial?: boolean;
+  balanceRemaining?: number;
   recordedBy?: string;
 }
 
@@ -196,6 +225,23 @@ export const WEEKDAYS = [
 
 export type Weekday = (typeof WEEKDAYS)[number];
 
+export type AttendanceStatus = "Present" | "Absent" | "Half Day" | "Leave";
+
+export interface StaffVerificationRecord {
+  verifiedBy: string;
+  verifiedAt: string;
+  note?: string;
+  photoChecked?: boolean;
+}
+
+export interface StaffSalaryPayment {
+  month: string; // YYYY-MM
+  amount: number;
+  paidDate: string; // YYYY-MM-DD
+  mode: "UPI" | "Cash" | "Bank Transfer";
+  notes?: string;
+}
+
 export interface StaffSchedule {
   id: string;
   staffName: string;
@@ -208,6 +254,67 @@ export interface StaffSchedule {
   tasks: string; // e.g. "Common area, bathrooms, corridors"
   active: boolean;
   lastCompletedDates?: string[]; // YYYY-MM-DD[]
+  verifiedRecords?: Record<string, StaffVerificationRecord>;
+  attendance?: Record<string, AttendanceStatus>;
+  wageType?: "Monthly" | "Per Day";
+  monthlySalary?: number;
+  dailyRate?: number;
+  salaryPayments?: StaffSalaryPayment[];
+  notes?: string;
+}
+
+export interface PGRoom {
+  id: string;
+  branchId: string;
+  roomNo: string;
+  floor: string;
+  roomType: "Single" | "Twin Sharing" | "Triple Sharing" | "Four Sharing" | "Dormitory";
+  capacity: number;
+  baseRent: number;
+  notes?: string;
+}
+
+export interface BookingToken {
+  id: string;
+  branchId: string;
+  prospectName: string;
+  phone: string;
+  roomNo?: string;
+  bedNo?: string;
+  tokenAmount: number;
+  tokenDate: string; // YYYY-MM-DD
+  expectedMoveInDate?: string;
+  paymentMode: "UPI" | "Cash" | "Bank Transfer";
+  status: "Active" | "Converted" | "Cancelled";
+  forfeitedAmount?: number;
+  refundedAmount?: number;
+  cancellationDate?: string;
+  notes?: string;
+}
+
+export const ASSET_CATEGORIES = [
+  "Furniture",
+  "Electrical",
+  "Appliance",
+  "Plumbing",
+  "Network",
+  "Other",
+] as const;
+
+export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
+
+export interface AssetItem {
+  id: string;
+  branchId: string;
+  roomNo: string;
+  name: string;
+  category: AssetCategory;
+  quantity: number;
+  condition: "Good" | "Needs Repair" | "Damaged" | "Missing";
+  brandOrModel?: string;
+  purchaseDate?: string;
+  purchaseCost?: number;
+  lastCheckedDate?: string;
   notes?: string;
 }
 
@@ -317,6 +424,9 @@ const STORAGE_KEYS = {
   ONBOARDING: "amanuro_onboarding",
   RECURRING_BILLS: "amanuro_recurring_bills",
   STAFF_SCHEDULES: "amanuro_staff_schedules",
+  PG_ROOMS: "amanuro_pg_rooms",
+  BOOKING_TOKENS: "amanuro_booking_tokens",
+  ASSETS: "amanuro_assets",
 };
 
 export class OperationsStore {
@@ -374,6 +484,7 @@ export class OperationsStore {
     list.push(newBranch);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.BRANCHES, JSON.stringify(list));
+      upsertRowAsync("pg_branches", newBranch as unknown as Record<string, unknown>);
     }
     return newBranch;
   }
@@ -385,6 +496,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.BRANCHES, JSON.stringify(list));
+        upsertRowAsync("pg_branches", list[index] as unknown as Record<string, unknown>);
       }
       return list[index];
     }
@@ -395,6 +507,7 @@ export class OperationsStore {
     const list = this.getBranches().filter((b) => b.id !== id);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.BRANCHES, JSON.stringify(list));
+      deleteRowAsync("pg_branches", id);
     }
   }
 
@@ -444,6 +557,7 @@ export class OperationsStore {
     list.push(newUser);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.USERS_LIST, JSON.stringify(list));
+      upsertRowAsync("portal_users", newUser as unknown as Record<string, unknown>);
     }
     return newUser;
   }
@@ -455,6 +569,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.USERS_LIST, JSON.stringify(list));
+        upsertRowAsync("portal_users", list[index] as unknown as Record<string, unknown>);
       }
     }
   }
@@ -463,6 +578,7 @@ export class OperationsStore {
     const list = this.getUsers().filter((u) => u.id !== id);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.USERS_LIST, JSON.stringify(list));
+      deleteRowAsync("portal_users", id);
     }
   }
 
@@ -532,6 +648,7 @@ export class OperationsStore {
 
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+      upsertRowAsync("residents", newResident as unknown as Record<string, unknown>);
 
       // If advance was paid at admission, automatically log advance record
       if (advancePaid > 0) {
@@ -558,6 +675,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+        upsertRowAsync("residents", list[index] as unknown as Record<string, unknown>);
       }
     }
   }
@@ -566,6 +684,7 @@ export class OperationsStore {
     const list = this.getResidents().filter((r) => r.id !== id);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+      deleteRowAsync("residents", id);
     }
   }
 
@@ -600,6 +719,7 @@ export class OperationsStore {
 
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.ADVANCES, JSON.stringify(list));
+      upsertRowAsync("advance_deposits", newRecord as unknown as Record<string, unknown>);
 
       // Update resident's advance status and total paid
       const resident = this.getResidents().find((r) => r.id === record.residentId);
@@ -654,17 +774,46 @@ export class OperationsStore {
     return list;
   }
 
+  static getPendingBalanceForMonth(residentId: string, monthFor: string): {
+    monthlyRent: number;
+    paidAmount: number;
+    balanceRemaining: number;
+  } {
+    const resident = this.getResidents().find((r) => r.id === residentId);
+    const monthlyRent = Number(resident?.monthlyRent || 0);
+    const paidAmount = this.getPayments()
+      .filter((p) => p.residentId === residentId && p.monthFor === monthFor)
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    return {
+      monthlyRent,
+      paidAmount,
+      balanceRemaining: Math.max(0, monthlyRent - paidAmount),
+    };
+  }
+
   static recordPayment(payment: Omit<RentPayment, "id">): RentPayment {
     const list = this.getPayments();
+    const resident = this.getResidents().find((r) => r.id === payment.residentId);
+    const monthlyRent = Number(resident?.monthlyRent || payment.amount || 0);
+    const previouslyPaid = list
+      .filter((p) => p.residentId === payment.residentId && p.monthFor === payment.monthFor)
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const totalPaidForMonth = previouslyPaid + Number(payment.amount || 0);
+    const balanceRemaining = Math.max(0, monthlyRent - totalPaidForMonth);
+    const isPartial = balanceRemaining > 0;
+
     const newPayment: RentPayment = {
       ...payment,
-      id: "pay-" + Date.now(),
+      id: "pay-" + Date.now() + "-" + Math.floor(Math.random() * 100),
+      isPartial,
+      balanceRemaining,
     };
     list.unshift(newPayment);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.PAYMENTS, JSON.stringify(list));
+      upsertRowAsync("rent_payments", newPayment as unknown as Record<string, unknown>);
       this.updateResident(payment.residentId, {
-        paymentStatus: "Paid",
+        paymentStatus: isPartial ? "Partial" : "Paid",
         lastPaymentDate: payment.paymentDate,
         lastPaidMonth: payment.monthFor,
       });
@@ -702,6 +851,7 @@ export class OperationsStore {
     list.unshift(newExpense);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(list));
+      upsertRowAsync("expenses", newExpense as unknown as Record<string, unknown>);
     }
     return newExpense;
   }
@@ -741,9 +891,13 @@ export class OperationsStore {
       .filter((r) => r.status === "Active" || r.status === "Notice")
       .reduce((sum, r) => sum + Number(r.securityDeposit || 0), 0);
 
-    // Overdue & Pending Rent
+    // Overdue & Pending Rent (excludes "On Hold" residents)
     const overdueResidents = residents.filter(
-      (r) => r.status === "Active" && (r.paymentStatus === "Overdue" || r.paymentStatus === "Pending")
+      (r) =>
+        r.status === "Active" &&
+        (r.paymentStatus === "Overdue" ||
+          r.paymentStatus === "Pending" ||
+          r.paymentStatus === "Partial")
     );
     const totalPendingRent = overdueResidents.reduce((sum, r) => sum + Number(r.monthlyRent), 0);
 
@@ -825,6 +979,7 @@ export class OperationsStore {
       };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+        upsertRowAsync("residents", list[index] as unknown as Record<string, unknown>);
       }
     }
   }
@@ -842,6 +997,7 @@ export class OperationsStore {
       };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+        upsertRowAsync("residents", list[index] as unknown as Record<string, unknown>);
       }
     }
   }
@@ -940,6 +1096,7 @@ export class OperationsStore {
     list.unshift(newTicket);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.TICKETS, JSON.stringify(list));
+      upsertRowAsync("maintenance_tickets", newTicket as unknown as Record<string, unknown>);
     }
     return newTicket;
   }
@@ -951,6 +1108,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.TICKETS, JSON.stringify(list));
+        upsertRowAsync("maintenance_tickets", list[index] as unknown as Record<string, unknown>);
       }
       return list[index];
     }
@@ -961,6 +1119,7 @@ export class OperationsStore {
     const list = this.getTickets().filter((t) => t.id !== id);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.TICKETS, JSON.stringify(list));
+      deleteRowAsync("maintenance_tickets", id);
     }
   }
 
@@ -1031,6 +1190,7 @@ export class OperationsStore {
     list.unshift(newApp);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.ONBOARDING, JSON.stringify(list));
+      upsertRowAsync("onboarding_applications", newApp as unknown as Record<string, unknown>);
     }
     return newApp;
   }
@@ -1042,6 +1202,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.ONBOARDING, JSON.stringify(list));
+        upsertRowAsync("onboarding_applications", list[index] as unknown as Record<string, unknown>);
       }
     }
   }
@@ -1081,6 +1242,9 @@ export class OperationsStore {
       emergencyContactPhone: app.emergencyContactPhone,
       workplaceOrCollege: app.workplaceOrCollege,
       bloodGroup: app.bloodGroup,
+      agreementAccepted: Boolean(app.rulesAccepted),
+      agreementAcceptedAt: app.rulesAcceptedAt,
+      agreementSignature: app.signatureName,
       notes: allocation.notes || `Admitted via Self-Onboarding Form (${app.id})`,
       status: "Active",
       paymentStatus: allocation.advancePaid > 0 ? "Paid" : "Pending",
@@ -1349,6 +1513,7 @@ export class OperationsStore {
     list.unshift(newBill);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.RECURRING_BILLS, JSON.stringify(list));
+      upsertRowAsync("recurring_bills", newBill as unknown as Record<string, unknown>);
     }
     return newBill;
   }
@@ -1363,6 +1528,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.RECURRING_BILLS, JSON.stringify(list));
+        upsertRowAsync("recurring_bills", list[index] as unknown as Record<string, unknown>);
       }
       return list[index];
     }
@@ -1373,6 +1539,7 @@ export class OperationsStore {
     const list = this.getRecurringBills().filter((b) => b.id !== id);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.RECURRING_BILLS, JSON.stringify(list));
+      deleteRowAsync("recurring_bills", id);
     }
   }
 
@@ -1453,6 +1620,7 @@ export class OperationsStore {
     list.unshift(newSchedule);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.STAFF_SCHEDULES, JSON.stringify(list));
+      upsertRowAsync("staff_schedules", newSchedule as unknown as Record<string, unknown>);
     }
     return newSchedule;
   }
@@ -1467,6 +1635,7 @@ export class OperationsStore {
       list[index] = { ...list[index], ...updates };
       if (this.isClient()) {
         localStorage.setItem(STORAGE_KEYS.STAFF_SCHEDULES, JSON.stringify(list));
+        upsertRowAsync("staff_schedules", list[index] as unknown as Record<string, unknown>);
       }
       return list[index];
     }
@@ -1477,6 +1646,7 @@ export class OperationsStore {
     const list = this.getStaffSchedules().filter((s) => s.id !== id);
     if (this.isClient()) {
       localStorage.setItem(STORAGE_KEYS.STAFF_SCHEDULES, JSON.stringify(list));
+      deleteRowAsync("staff_schedules", id);
     }
   }
 
@@ -1499,5 +1669,576 @@ export class OperationsStore {
     return this.getStaffSchedules(branchId).filter(
       (s) => s.active && s.days.includes(todayWeekday)
     );
+  }
+
+  // --- Warden Verification on Cleaning Register ---
+  static verifyStaffDuty(
+    id: string,
+    dateStr: string,
+    verifiedBy: string,
+    note?: string,
+    photoChecked?: boolean
+  ): StaffSchedule | null {
+    const schedule = this.getStaffSchedules().find((s) => s.id === id);
+    if (!schedule) return null;
+    const existingCompleted = schedule.lastCompletedDates || [];
+    const updatedCompleted = existingCompleted.includes(dateStr)
+      ? existingCompleted
+      : [...existingCompleted, dateStr];
+    const verifiedRecords = {
+      ...(schedule.verifiedRecords || {}),
+      [dateStr]: {
+        verifiedBy,
+        verifiedAt: new Date().toISOString(),
+        note: note?.trim() || "",
+        photoChecked: Boolean(photoChecked),
+      },
+    };
+    return this.updateStaffSchedule(id, {
+      lastCompletedDates: updatedCompleted,
+      verifiedRecords,
+    });
+  }
+
+  // --- Staff Attendance & Monthly Payroll Register ---
+  static markStaffAttendance(
+    id: string,
+    dateStr: string,
+    status: AttendanceStatus
+  ): StaffSchedule | null {
+    const schedule = this.getStaffSchedules().find((s) => s.id === id);
+    if (!schedule) return null;
+    const attendance = { ...(schedule.attendance || {}), [dateStr]: status };
+    return this.updateStaffSchedule(id, { attendance });
+  }
+
+  static calculateStaffMonthlyPayroll(
+    schedule: StaffSchedule,
+    monthYYYYMM: string
+  ): {
+    presentDays: number;
+    halfDays: number;
+    leaveDays: number;
+    absentDays: number;
+    effectiveDays: number;
+    calculatedPay: number;
+    isPaid: boolean;
+    paidRecord?: StaffSalaryPayment;
+  } {
+    const attendance = schedule.attendance || {};
+    let presentDays = 0;
+    let halfDays = 0;
+    let leaveDays = 0;
+    let absentDays = 0;
+    for (const [date, status] of Object.entries(attendance)) {
+      if (!date.startsWith(monthYYYYMM)) continue;
+      if (status === "Present") presentDays += 1;
+      else if (status === "Half Day") halfDays += 1;
+      else if (status === "Leave") leaveDays += 1;
+      else if (status === "Absent") absentDays += 1;
+    }
+    const effectiveDays = presentDays + halfDays * 0.5;
+    let calculatedPay = 0;
+    if (schedule.wageType === "Per Day") {
+      calculatedPay = Math.round(effectiveDays * Number(schedule.dailyRate || 0));
+    } else {
+      const base = Number(schedule.monthlySalary || 0);
+      if (base > 0 && absentDays > 0) {
+        calculatedPay = Math.max(0, Math.round(base - absentDays * (base / 30)));
+      } else {
+        calculatedPay = base;
+      }
+    }
+    const paidRecord = (schedule.salaryPayments || []).find(
+      (p) => p.month === monthYYYYMM
+    );
+    return {
+      presentDays,
+      halfDays,
+      leaveDays,
+      absentDays,
+      effectiveDays,
+      calculatedPay,
+      isPaid: Boolean(paidRecord),
+      paidRecord,
+    };
+  }
+
+  static recordStaffSalaryPayment(params: {
+    scheduleId: string;
+    month: string; // YYYY-MM
+    amount: number;
+    mode: "UPI" | "Cash" | "Bank Transfer";
+    notes?: string;
+    recordedBy?: string;
+  }): Expense | null {
+    const schedule = this.getStaffSchedules().find((s) => s.id === params.scheduleId);
+    if (!schedule) return null;
+    const paidDate = new Date().toISOString().slice(0, 10);
+    const paymentEntry: StaffSalaryPayment = {
+      month: params.month,
+      amount: Number(params.amount),
+      paidDate,
+      mode: params.mode,
+      notes: params.notes,
+    };
+    const salaryPayments = [
+      ...(schedule.salaryPayments || []).filter((p) => p.month !== params.month),
+      paymentEntry,
+    ];
+    this.updateStaffSchedule(schedule.id, { salaryPayments });
+    return this.addExpense({
+      branchId: schedule.branchId,
+      category: "Staff Salaries",
+      amount: Number(params.amount),
+      expenseDate: paidDate,
+      paidTo: `${schedule.staffName} (${schedule.role})`,
+      description: `[Payroll] ${schedule.staffName} — ${params.month} (${params.mode})${params.notes ? ` • ${params.notes}` : ""}`,
+      recordedBy: params.recordedBy || "Payroll Register",
+    });
+  }
+
+  // --- Room / Branch Transfer (preserves history) ---
+  static transferResident(params: {
+    residentId: string;
+    toBranchId: string;
+    toRoom: string;
+    toBed: string;
+    notes?: string;
+  }): Resident | null {
+    const list = this.getResidents();
+    const index = list.findIndex((r) => r.id === params.residentId);
+    if (index === -1) return null;
+    const r = list[index];
+    const transferEntry: TransferRecord = {
+      date: new Date().toISOString().slice(0, 10),
+      fromBranchId: r.branchId,
+      fromRoom: r.roomNo,
+      fromBed: r.bedNo,
+      toBranchId: params.toBranchId,
+      toRoom: params.toRoom.trim(),
+      toBed: params.toBed.trim() || "Bed A",
+      notes: params.notes?.trim() || "",
+    };
+    const updated: Resident = {
+      ...r,
+      branchId: params.toBranchId,
+      roomNo: params.toRoom.trim(),
+      bedNo: params.toBed.trim() || "Bed A",
+      transferHistory: [transferEntry, ...(r.transferHistory || [])],
+    };
+    list[index] = updated;
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+      upsertRowAsync("residents", updated as unknown as Record<string, unknown>);
+    }
+    return updated;
+  }
+
+  // --- Inactive / Hold Status (pauses rent generation) ---
+  static toggleResidentHold(id: string, reason?: string): Resident | null {
+    const list = this.getResidents();
+    const index = list.findIndex((r) => r.id === id);
+    if (index === -1) return null;
+    const r = list[index];
+    const isCurrentlyHeld = r.status === "On Hold";
+    const updated: Resident = isCurrentlyHeld
+      ? {
+          ...r,
+          status: "Active",
+          paymentStatus: r.paymentStatus === "On Hold" ? "Pending" : r.paymentStatus,
+          holdStartDate: undefined,
+          holdReason: undefined,
+        }
+      : {
+          ...r,
+          status: "On Hold",
+          paymentStatus: "On Hold",
+          holdStartDate: new Date().toISOString().slice(0, 10),
+          holdReason: reason?.trim() || "Temporarily away",
+        };
+    list[index] = updated;
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+      upsertRowAsync("residents", updated as unknown as Record<string, unknown>);
+    }
+    return updated;
+  }
+
+  // --- Rent Agreement Digital Acceptance ---
+  static acceptResidentAgreement(id: string, signatureName: string): Resident | null {
+    const list = this.getResidents();
+    const index = list.findIndex((r) => r.id === id);
+    if (index === -1) return null;
+    const updated: Resident = {
+      ...list[index],
+      agreementAccepted: true,
+      agreementAcceptedAt: new Date().toISOString(),
+      agreementSignature: signatureName.trim(),
+    };
+    list[index] = updated;
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(list));
+      upsertRowAsync("residents", updated as unknown as Record<string, unknown>);
+    }
+    return updated;
+  }
+
+  // --- Bulk Resident Import (CSV) ---
+  static bulkImportResidents(
+    csvText: string,
+    defaultBranchId: string
+  ): { imported: number; skipped: number; errors: string[] } {
+    const lines = csvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      return { imported: 0, skipped: 0, errors: ["CSV must have a header row and at least 1 data row."] };
+    }
+
+    const parseCSVLine = (line: string): string[] => {
+      const result: string[] = [];
+      let current = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            current += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === "," && !inQuotes) {
+          result.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current.trim());
+      return result;
+    };
+
+    const headers = parseCSVLine(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+    const colIndex = (aliases: string[]): number =>
+      headers.findIndex((h) => aliases.some((a) => h.includes(a)));
+
+    const iName = colIndex(["name", "fullname"]);
+    const iPhone = colIndex(["phone", "mobile", "contact"]);
+    const iBranch = colIndex(["branch", "hub", "location"]);
+    const iRoom = colIndex(["room"]);
+    const iBed = colIndex(["bed"]);
+    const iAdmission = colIndex(["admission", "joindate", "entry"]);
+    const iRent = colIndex(["rent"]);
+    const iDeposit = colIndex(["deposit", "security"]);
+    const iAdvance = colIndex(["advance"]);
+    const iIdType = colIndex(["idtype"]);
+    const iIdNo = colIndex(["idnumber", "aadhaar", "idno"]);
+    const iAddress = colIndex(["address"]);
+
+    if (iName === -1 || iPhone === -1) {
+      return {
+        imported: 0,
+        skipped: lines.length - 1,
+        errors: ["CSV header must include at least 'name' and 'phone' columns."],
+      };
+    }
+
+    const branches = this.getBranches();
+    const today = new Date().toISOString().slice(0, 10);
+    let imported = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (let idx = 1; idx < lines.length; idx++) {
+      const cols = parseCSVLine(lines[idx]);
+      const name = cols[iName]?.trim();
+      const phone = cols[iPhone]?.trim();
+      if (!name || !phone) {
+        skipped++;
+        errors.push(`Row ${idx + 1}: Missing name or phone.`);
+        continue;
+      }
+
+      const rawBranch = iBranch !== -1 ? cols[iBranch]?.trim() || "" : "";
+      const matchedBranch =
+        branches.find(
+          (b) =>
+            b.id.toLowerCase() === rawBranch.toLowerCase() ||
+            b.locality.toLowerCase().includes(rawBranch.toLowerCase()) ||
+            b.name.toLowerCase().includes(rawBranch.toLowerCase())
+        )?.id ||
+        (defaultBranchId && defaultBranchId !== "all" ? defaultBranchId : branches[0]?.id || "palayam-hub");
+
+      const cleanDigits = phone.replace(/\D/g, "");
+      const whatsapp = cleanDigits.startsWith("91") ? cleanDigits : `91${cleanDigits}`;
+      const monthlyRent = Number(iRent !== -1 ? cols[iRent] : 6500) || 6500;
+      const securityDeposit = Number(iDeposit !== -1 ? cols[iDeposit] : 5000) || 5000;
+      const advancePaid = Number(iAdvance !== -1 ? cols[iAdvance] : securityDeposit) || 0;
+
+      this.addResident({
+        branchId: matchedBranch,
+        name,
+        phone,
+        whatsapp,
+        roomNo: (iRoom !== -1 ? cols[iRoom] : "") || "TBD",
+        bedNo: (iBed !== -1 ? cols[iBed] : "") || "Bed A",
+        admissionDate: (iAdmission !== -1 ? cols[iAdmission] : "") || today,
+        monthlyRent,
+        securityDeposit,
+        advancePaid,
+        idType: (iIdType !== -1 ? cols[iIdType] : "") || "Aadhaar Card",
+        idNumber: iIdNo !== -1 ? cols[iIdNo] : "",
+        permanentAddress: iAddress !== -1 ? cols[iAddress] : "",
+        status: "Active",
+        paymentStatus: "Pending",
+        notes: "Imported via Bulk CSV",
+      });
+      imported++;
+    }
+
+    return { imported, skipped, errors };
+  }
+
+  // --- PG Rooms Catalog (Visual Room / Bed Availability Grid) ---
+  static getRooms(branchId?: string): PGRoom[] {
+    if (!this.isClient()) return [];
+    const data = localStorage.getItem(STORAGE_KEYS.PG_ROOMS);
+    let list: PGRoom[] = [];
+    if (data) {
+      try {
+        list = JSON.parse(data);
+      } catch {
+        list = [];
+      }
+    }
+    if (branchId && branchId !== "all") {
+      return list.filter((r) => r.branchId === branchId);
+    }
+    return list;
+  }
+
+  static addRoom(room: Omit<PGRoom, "id">): PGRoom {
+    const list = this.getRooms();
+    const newRoom: PGRoom = {
+      ...room,
+      id: `room-${room.branchId}-${room.roomNo.replace(/[^a-zA-Z0-9]/g, "")}-${Date.now()}`,
+      capacity: Math.max(1, Number(room.capacity) || 1),
+      baseRent: Number(room.baseRent) || 6500,
+    };
+    list.push(newRoom);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.PG_ROOMS, JSON.stringify(list));
+      upsertRowAsync("pg_rooms", newRoom as unknown as Record<string, unknown>);
+    }
+    return newRoom;
+  }
+
+  static updateRoom(id: string, updates: Partial<PGRoom>): PGRoom | null {
+    const list = this.getRooms();
+    const index = list.findIndex((r) => r.id === id);
+    if (index === -1) return null;
+    list[index] = { ...list[index], ...updates };
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.PG_ROOMS, JSON.stringify(list));
+      upsertRowAsync("pg_rooms", list[index] as unknown as Record<string, unknown>);
+    }
+    return list[index];
+  }
+
+  static deleteRoom(id: string): void {
+    const list = this.getRooms().filter((r) => r.id !== id);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.PG_ROOMS, JSON.stringify(list));
+      deleteRowAsync("pg_rooms", id);
+    }
+  }
+
+  // --- Booking Tokens & Cancellation Tracking ---
+  static getBookingTokens(branchId?: string): BookingToken[] {
+    if (!this.isClient()) return [];
+    const data = localStorage.getItem(STORAGE_KEYS.BOOKING_TOKENS);
+    let list: BookingToken[] = [];
+    if (data) {
+      try {
+        list = JSON.parse(data);
+      } catch {
+        list = [];
+      }
+    }
+    if (branchId && branchId !== "all") {
+      return list.filter((t) => t.branchId === branchId);
+    }
+    return list;
+  }
+
+  static addBookingToken(token: Omit<BookingToken, "id">): BookingToken {
+    const list = this.getBookingTokens();
+    const newToken: BookingToken = {
+      ...token,
+      id: "tok-" + Date.now(),
+      tokenAmount: Number(token.tokenAmount) || 0,
+      status: token.status || "Active",
+    };
+    list.unshift(newToken);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.BOOKING_TOKENS, JSON.stringify(list));
+      upsertRowAsync("booking_tokens", newToken as unknown as Record<string, unknown>);
+    }
+    return newToken;
+  }
+
+  static updateBookingToken(id: string, updates: Partial<BookingToken>): BookingToken | null {
+    const list = this.getBookingTokens();
+    const index = list.findIndex((t) => t.id === id);
+    if (index === -1) return null;
+    list[index] = { ...list[index], ...updates };
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.BOOKING_TOKENS, JSON.stringify(list));
+      upsertRowAsync("booking_tokens", list[index] as unknown as Record<string, unknown>);
+    }
+    return list[index];
+  }
+
+  static cancelBookingToken(
+    id: string,
+    forfeitedAmount: number,
+    refundedAmount: number,
+    notes?: string
+  ): BookingToken | null {
+    return this.updateBookingToken(id, {
+      status: "Cancelled",
+      forfeitedAmount: Number(forfeitedAmount) || 0,
+      refundedAmount: Number(refundedAmount) || 0,
+      cancellationDate: new Date().toISOString().slice(0, 10),
+      notes: notes?.trim() || "Booking cancelled",
+    });
+  }
+
+  static convertTokenToResident(id: string, monthlyRent: number, securityDeposit: number): Resident | null {
+    const token = this.getBookingTokens().find((t) => t.id === id);
+    if (!token) return null;
+    const cleanDigits = token.phone.replace(/\D/g, "");
+    const resident = this.addResident({
+      branchId: token.branchId,
+      name: token.prospectName,
+      phone: token.phone,
+      whatsapp: cleanDigits.startsWith("91") ? cleanDigits : `91${cleanDigits}`,
+      roomNo: token.roomNo || "TBD",
+      bedNo: token.bedNo || "Bed A",
+      admissionDate: token.expectedMoveInDate || new Date().toISOString().slice(0, 10),
+      monthlyRent: Number(monthlyRent) || 6500,
+      securityDeposit: Number(securityDeposit) || 5000,
+      advancePaid: Number(token.tokenAmount) || 0,
+      status: "Active",
+      paymentStatus: "Pending",
+      notes: `Converted from Booking Token (${token.id})`,
+    });
+    this.updateBookingToken(id, { status: "Converted" });
+    return resident;
+  }
+
+  static deleteBookingToken(id: string): void {
+    const list = this.getBookingTokens().filter((t) => t.id !== id);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.BOOKING_TOKENS, JSON.stringify(list));
+      deleteRowAsync("booking_tokens", id);
+    }
+  }
+
+  // --- Room-wise Asset Inventory ---
+  static getAssets(branchId?: string): AssetItem[] {
+    if (!this.isClient()) return [];
+    const data = localStorage.getItem(STORAGE_KEYS.ASSETS);
+    let list: AssetItem[] = [];
+    if (data) {
+      try {
+        list = JSON.parse(data);
+      } catch {
+        list = [];
+      }
+    }
+    if (branchId && branchId !== "all") {
+      return list.filter((a) => a.branchId === branchId);
+    }
+    return list;
+  }
+
+  static addAsset(asset: Omit<AssetItem, "id">): AssetItem {
+    const list = this.getAssets();
+    const newAsset: AssetItem = {
+      ...asset,
+      id: "ast-" + Date.now() + "-" + Math.floor(Math.random() * 100),
+      quantity: Math.max(1, Number(asset.quantity) || 1),
+      purchaseCost: Number(asset.purchaseCost) || 0,
+    };
+    list.unshift(newAsset);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.ASSETS, JSON.stringify(list));
+      upsertRowAsync("assets", newAsset as unknown as Record<string, unknown>);
+    }
+    return newAsset;
+  }
+
+  static updateAsset(id: string, updates: Partial<AssetItem>): AssetItem | null {
+    const list = this.getAssets();
+    const index = list.findIndex((a) => a.id === id);
+    if (index === -1) return null;
+    list[index] = { ...list[index], ...updates };
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.ASSETS, JSON.stringify(list));
+      upsertRowAsync("assets", list[index] as unknown as Record<string, unknown>);
+    }
+    return list[index];
+  }
+
+  static deleteAsset(id: string): void {
+    const list = this.getAssets().filter((a) => a.id !== id);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.ASSETS, JSON.stringify(list));
+      deleteRowAsync("assets", id);
+    }
+  }
+
+  static exportAssetsCSV(branchId?: string): string {
+    const list = this.getAssets(branchId);
+    const headers = [
+      "ID",
+      "Branch",
+      "Room",
+      "Asset Name",
+      "Category",
+      "Quantity",
+      "Condition",
+      "Brand/Model",
+      "Purchase Cost (₹)",
+      "Last Checked",
+      "Notes",
+    ];
+    const rows = list.map((a) => [
+      a.id,
+      a.branchId,
+      `"${a.roomNo}"`,
+      `"${a.name.replace(/"/g, '""')}"`,
+      a.category,
+      a.quantity,
+      a.condition,
+      `"${(a.brandOrModel || "").replace(/"/g, '""')}"`,
+      a.purchaseCost || 0,
+      a.lastCheckedDate || "",
+      `"${(a.notes || "").replace(/"/g, '""')}"`,
+    ]);
+    return [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+  }
+
+  // --- Supabase Cloud Sync Bridges ---
+  static async hydrateFromSupabase(): Promise<SyncResult> {
+    return pullAllFromSupabase();
+  }
+
+  static async pushLocalToSupabase(): Promise<SyncResult> {
+    return pushAllToSupabase();
   }
 }

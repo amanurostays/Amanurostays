@@ -46,6 +46,8 @@ function JoinPageContent() {
     roomPreference: "Double Sharing",
     plannedMoveInDate: "",
     notes: "",
+    rulesAccepted: false,
+    signatureName: "",
   });
 
   useEffect(() => {
@@ -83,6 +85,11 @@ function JoinPageContent() {
       return;
     }
 
+    if (!formData.rulesAccepted || !formData.signatureName.trim()) {
+      alert("Please accept the property rules and type your full name as your digital signature.");
+      return;
+    }
+
     const app = OperationsStore.submitOnboarding({
       branchId: formData.branchId,
       name: formData.name.trim(),
@@ -98,6 +105,9 @@ function JoinPageContent() {
       idPhotoUrl: formData.idPhotoUrl,
       roomPreference: formData.roomPreference,
       plannedMoveInDate: formData.plannedMoveInDate,
+      rulesAccepted: true,
+      rulesAcceptedAt: new Date().toISOString(),
+      signatureName: formData.signatureName.trim(),
       notes: formData.notes.trim(),
     });
 
@@ -483,6 +493,41 @@ function JoinPageContent() {
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Step 4: House Rules & Digital Signature */}
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+                4. House Rules &amp; Digital Agreement Acceptance
+              </div>
+              <ul className="text-[11px] text-slate-400 list-disc list-inside space-y-1">
+                <li>Monthly rent is due on or before the 5th of every month.</li>
+                <li>30-day prior notice is required before vacating for full security deposit refund.</li>
+                <li>Valid photo ID is mandatory for Kerala Police verification.</li>
+                <li>Smoking, alcohol, and disturbances inside PG premises are prohibited.</li>
+              </ul>
+              <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.rulesAccepted}
+                  onChange={(e) => setFormData({ ...formData, rulesAccepted: e.target.checked })}
+                  className="mt-0.5 accent-amber-500"
+                />
+                <span>I have read and agree to the Amanuro Stays house rules and rental terms.</span>
+              </label>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  Digital Signature (Type Full Name) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Type your full name to sign"
+                  value={formData.signatureName}
+                  onChange={(e) => setFormData({ ...formData, signatureName: e.target.value })}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                />
               </div>
             </div>
 

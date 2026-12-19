@@ -1,79 +1,80 @@
 "use client";
 
-import React, { useState } from "react";
-import Link from "next/link";
+import React, { useState, useEffect } from "react";
 import {
   Database,
   CheckCircle2,
-  Copy,
   ExternalLink,
-  ShieldCheck,
-  Server,
-  Key,
-  Globe,
+  RefreshCw,
+  UploadCloud,
+  DownloadCloud,
+  AlertTriangle,
   Sparkles,
-  ArrowRight,
+  Server,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import { OperationsStore, PortalUser } from "@/lib/operations-store";
+import { isSupabaseConfigured } from "@/lib/supabase";
+import { SYNC_META_KEY, type SyncResult } from "@/lib/supabase-sync";
 
 export default function SupabaseSetupPage() {
-  const [currentUser, setCurrentUser] = useState<PortalUser>(() => OperationsStore.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<PortalUser>(() =>
+    OperationsStore.getCurrentUser()
+  );
   const [selectedBranch, setSelectedBranch] = useState<string>("all");
-  const [copied, setCopied] = useState(false);
+  const [configured, setConfigured] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState<string>("");
+  const [busy, setBusy] = useState<"idle" | "push" | "pull">("idle");
+  const [result, setResult] = useState<SyncResult | null>(null);
 
-  const sqlSchemaSnippet = `-- 1. PG Branches
-CREATE TABLE IF NOT EXISTS public.pg_branches (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  locality TEXT NOT NULL,
-  total_beds INT NOT NULL DEFAULT 45,
-  status TEXT DEFAULT 'Active'
-);
+  useEffect(() => {
+    setConfigured(isSupabaseConfigured());
+    setLastSyncAt(localStorage.getItem(SYNC_META_KEY) || "");
+  }, []);
 
--- 2. Residents
-CREATE TABLE IF NOT EXISTS public.residents (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  branch_id TEXT NOT NULL REFERENCES public.pg_branches(id),
-  name TEXT NOT NULL,
-  phone TEXT NOT NULL,
-  whatsapp TEXT,
-  room_no TEXT NOT NULL,
-  bed_no TEXT,
-  admission_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  monthly_rent NUMERIC(10,2) NOT NULL,
-  security_deposit NUMERIC(10,2) DEFAULT 0,
-  status TEXT DEFAULT 'Active'
-);
-
--- 3. Payments
-CREATE TABLE IF NOT EXISTS public.rent_payments (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  resident_id UUID REFERENCES public.residents(id),
-  branch_id TEXT REFERENCES public.pg_branches(id),
-  amount NUMERIC(10,2) NOT NULL,
-  payment_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  month_for TEXT NOT NULL,
-  payment_mode TEXT DEFAULT 'UPI',
-  transaction_ref TEXT
-);
-
--- 4. Expenses
-CREATE TABLE IF NOT EXISTS public.expenses (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  branch_id TEXT REFERENCES public.pg_branches(id),
-  category TEXT NOT NULL,
-  amount NUMERIC(10,2) NOT NULL,
-  expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  paid_to TEXT,
-  description TEXT
-);`;
-
-  const handleCopySql = () => {
-    navigator.clipboard.writeText(sqlSchemaSnippet);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const handlePull = async () => {
+    setBusy("pull");
+    setResult(null);
+    const res = await OperationsStore.hydrateFromSupabase();
+    setResult(res);
+    if (res.ok) {
+      setLastSyncAt(localStorage.getItem(SYNC_META_KEY) || "");
+    }
+    setBusy("idle");
   };
+
+  const handlePush = async () => {
+    if (
+      !confirm(
+        "Push all records from this browser to Supabase Cloud? Existing rows with matching IDs will be updated."
+      )
+    ) {
+      return;
+    }
+    setBusy("push");
+    setResult(null);
+    const res = await OperationsStore.pushLocalToSupabase();
+    setResult(res);
+    if (res.ok) {
+      setLastSyncAt(localStorage.getItem(SYNC_META_KEY) || "");
+    }
+    setBusy("idle");
+  };
+
+  const tablesSummary = [
+    { label: "PG Branches", key: "pg_branches", count: OperationsStore.getBranches().length },
+    { label: "Residents", key: "residents", count: OperationsStore.getResidents().length },
+    { label: "Rent Payments", key: "rent_payments", count: OperationsStore.getPayments().length },
+    { label: "Advances", key: "advance_deposits", count: OperationsStore.getAdvanceRecords().length },
+    { label: "Expenses", key: "expenses", count: OperationsStore.getExpenses().length },
+    { label: "Recurring Bills", key: "recurring_bills", count: OperationsStore.getRecurringBills().length },
+    { label: "Tickets", key: "maintenance_tickets", count: OperationsStore.getTickets().length },
+    { label: "Onboarding Apps", key: "onboarding_applications", count: OperationsStore.getOnboardingApplications().length },
+    { label: "Staff Roster & Payroll", key: "staff_schedules", count: OperationsStore.getStaffSchedules().length },
+    { label: "Rooms Grid", key: "pg_rooms", count: OperationsStore.getRooms().length },
+    { label: "Booking Tokens", key: "booking_tokens", count: OperationsStore.getBookingTokens().length },
+    { label: "Asset Inventory", key: "assets", count: OperationsStore.getAssets().length },
+  ];
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -87,113 +88,147 @@ CREATE TABLE IF NOT EXISTS public.expenses (
       <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {/* Header */}
         <div className="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-2.5 py-0.5 rounded-full border border-indigo-500/20 w-fit">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Cloud Database Sync</span>
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-2.5 py-0.5 rounded-full border border-indigo-500/20 w-fit">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Supabase Cloud Sync</span>
+            </div>
+            <span
+              className={`text-xs font-bold px-3 py-1 rounded-full border flex items-center gap-1.5 ${
+                configured
+                  ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                  : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+              }`}
+            >
+              {configured ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+              {configured ? "Supabase Keys Detected" : "Local Mode Only"}
+            </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white mt-2 flex items-center gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-white mt-3 flex items-center gap-2">
             <Database className="w-6 h-6 text-indigo-400" />
-            <span>Connect to Managed Supabase PostgreSQL</span>
+            <span>Live Multi-Device Cloud Database</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">
-            Currently running in <strong>Live Local Mode</strong> (data is saved and ready to use in your
-            browser). To enable real-time cloud sync across your phone and your partners&apos; devices in
-            another city, connect a free Supabase database.
+            Every create, update, and delete in the portal automatically syncs with Supabase in the background (while keeping instant local cache). Use the controls below to run a full push or pull anytime.
           </p>
+          {lastSyncAt && (
+            <p className="text-[11px] text-emerald-400 mt-2">
+              Last synced: {new Date(lastSyncAt).toLocaleString("en-IN")}
+            </p>
+          )}
         </div>
 
-        {/* 3 Step Deployment Guide */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-3">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-300 font-bold flex items-center justify-center text-sm">
-              1
+        {/* One-click Push / Pull Controls */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
+            <div>
+              <h2 className="font-bold text-white text-sm flex items-center gap-2">
+                <UploadCloud className="w-4 h-4 text-emerald-400" />
+                <span>Push Local Data to Supabase</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                One-time upload of all records currently stored in this browser (residents, payments, rooms, tokens, assets, staff roster) to your cloud database.
+              </p>
             </div>
-            <h3 className="font-bold text-sm text-white">Create Free Project</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Sign up for free at{" "}
+            <button
+              onClick={handlePush}
+              disabled={!configured || busy !== "idle"}
+              className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {busy === "push" ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UploadCloud className="w-4 h-4" />}
+              <span>{busy === "push" ? "Pushing..." : "Push Local Data to Cloud"}</span>
+            </button>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
+            <div>
+              <h2 className="font-bold text-white text-sm flex items-center gap-2">
+                <DownloadCloud className="w-4 h-4 text-sky-400" />
+                <span>Pull Latest Data from Supabase</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Refresh this device with the latest entries saved by wardens, staff, or partners from any other phone or computer.
+              </p>
+            </div>
+            <button
+              onClick={handlePull}
+              disabled={!configured || busy !== "idle"}
+              className="bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {busy === "pull" ? <RefreshCw className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4" />}
+              <span>{busy === "pull" ? "Pulling..." : "Pull Latest from Cloud"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Sync Result Banner */}
+        {result && (
+          <div
+            className={`rounded-2xl p-4 border text-xs space-y-2 ${
+              result.ok && result.errors.length === 0
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                : "bg-amber-500/10 border-amber-500/30 text-amber-200"
+            }`}
+          >
+            <div className="font-bold text-sm">{result.message}</div>
+            {result.errors.length > 0 && (
+              <div className="space-y-1">
+                <p className="font-semibold text-amber-300">
+                  If tables are missing, run <code>supabase-schema.sql</code> in your Supabase SQL Editor first:
+                </p>
+                <ul className="list-disc list-inside text-[11px] opacity-90">
+                  {result.errors.map((err, idx) => (
+                    <li key={idx}>{err}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Per-table Local Record Counts */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <Server className="w-4 h-4 text-amber-400" />
+            <h3 className="font-bold text-sm text-white">Synced Tables (13 Total)</h3>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {tablesSummary.map((t) => (
+              <div key={t.key} className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="text-[11px] text-slate-400">{t.label}</div>
+                <div className="text-lg font-bold text-white mt-0.5">{t.count}</div>
+                <div className="text-[10px] font-mono text-slate-500 truncate">{t.key}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Setup Steps */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 text-xs text-slate-300">
+          <h3 className="font-bold text-sm text-white">First-Time Database Setup</h3>
+          <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+            <li>
+              Open your{" "}
               <a
-                href="https://supabase.com"
+                href="https://supabase.com/dashboard"
                 target="_blank"
                 rel="noreferrer"
                 className="text-amber-400 hover:underline inline-flex items-center gap-0.5"
               >
-                supabase.com <ExternalLink className="w-3 h-3" />
+                Supabase Dashboard <ExternalLink className="w-3 h-3" />
               </a>{" "}
-              and click &quot;New Project&quot; (Choose region Mumbai/India for lowest latency).
-            </p>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-300 font-bold flex items-center justify-center text-sm">
-              2
-            </div>
-            <h3 className="font-bold text-sm text-white">Run SQL Schema</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Open the <strong>SQL Editor</strong> tab in your Supabase dashboard and run the
-              pre-generated schema from the box below.
-            </p>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold flex items-center justify-center text-sm">
-              3
-            </div>
-            <h3 className="font-bold text-sm text-white">Add Environment Keys</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Add your Project URL and Anon Public Key to <code>.env.local</code>. Your partners and staff
-              will instantly share the exact same database!
-            </p>
-          </div>
-        </div>
-
-        {/* SQL Schema Box with Copy Button */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Server className="w-4 h-4 text-amber-400" />
-              <h3 className="font-bold text-sm text-white">Ready-to-Run SQL Table Script</h3>
-            </div>
-
-            <button
-              onClick={handleCopySql}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-emerald-400">Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Copy SQL</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <pre className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed">
-            {sqlSchemaSnippet}
-          </pre>
-
-          <p className="text-[11px] text-slate-500">
-            Note: The full file is also saved at{" "}
-            <code className="text-slate-400">supabase-schema.sql</code> in your project root.
-          </p>
-        </div>
-
-        {/* Environment Variables Reference */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-          <h3 className="font-bold text-sm text-white flex items-center gap-2">
-            <Key className="w-4 h-4 text-emerald-400" />
-            <span>Environment Variables Configuration (.env.local)</span>
-          </h3>
-
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs font-mono text-slate-300 space-y-1">
-            <div className="text-slate-500"># Amanuro Stays - Supabase Cloud Config</div>
-            <div>NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co</div>
-            <div>NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOi...your_anon_key</div>
-          </div>
+              → <strong>SQL Editor</strong>.
+            </li>
+            <li>
+              Paste and run the full contents of <code>supabase-schema.sql</code> from your project root (creates all 13 tables with RLS policies).
+            </li>
+            <li>
+              Ensure <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> are also set in Vercel Environment Variables for your live site.
+            </li>
+            <li>
+              Click <strong>Push Local Data to Cloud</strong> above once to migrate any existing browser entries.
+            </li>
+          </ol>
         </div>
       </main>
     </div>

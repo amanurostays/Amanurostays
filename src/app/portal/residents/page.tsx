@@ -25,6 +25,11 @@ import {
   FileText,
   AlertTriangle,
   Clock,
+  Upload,
+  ArrowLeftRight,
+  PauseCircle,
+  PlayCircle,
+  ScrollText,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -33,6 +38,7 @@ import {
   Resident,
   PortalUser,
 } from "@/lib/operations-store";
+import { SYNC_EVENT } from "@/lib/supabase-sync";
 
 export default function ResidentsDirectoryPage() {
   const [currentUser, setCurrentUser] = useState<PortalUser>(() => OperationsStore.getCurrentUser());
@@ -49,6 +55,22 @@ export default function ResidentsDirectoryPage() {
   const [settlementResident, setSettlementResident] = useState<Resident | null>(null);
   const [photoViewerUrl, setPhotoViewerUrl] = useState<string | null>(null);
   const [upcomingVacancies, setUpcomingVacancies] = useState<ReturnType<typeof OperationsStore.getUpcomingVacancies>>([]);
+
+  // New Roomindo Feature Modals
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importCsvText, setImportCsvText] = useState("");
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; errors: string[] } | null>(null);
+
+  const [transferResident, setTransferResident] = useState<Resident | null>(null);
+  const [transferForm, setTransferForm] = useState({
+    toBranchId: "palayam-hub",
+    toRoom: "",
+    toBed: "Bed A",
+    notes: "",
+  });
+
+  const [agreementResident, setAgreementResident] = useState<Resident | null>(null);
+  const [agreementSignature, setAgreementSignature] = useState("");
 
   // Notice Form State
   const [noticeFormDate, setNoticeFormDate] = useState("");
@@ -103,6 +125,9 @@ export default function ResidentsDirectoryPage() {
     } else {
       loadResidents(selectedBranch);
     }
+    const onSync = () => loadResidents(selectedBranch);
+    window.addEventListener(SYNC_EVENT, onSync);
+    return () => window.removeEventListener(SYNC_EVENT, onSync);
   }, [selectedBranch, currentUser]);
 
   const loadResidents = (branch: string) => {
@@ -239,6 +264,78 @@ export default function ResidentsDirectoryPage() {
     alert(`Settlement complete! Refund of ₹${netRefund} logged and resident marked as Checked Out.`);
   };
 
+  const handleBulkImportSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importCsvText.trim()) return;
+    const res = OperationsStore.bulkImportResidents(importCsvText, selectedBranch);
+    setImportResult(res);
+    if (res.imported > 0) {
+      loadResidents(selectedBranch);
+    }
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setImportCsvText(String(reader.result || ""));
+      setImportResult(null);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const sample = [
+      "name,phone,branch,room,bed,admission_date,rent,deposit,advance_paid,id_type,id_number,address",
+      '"Arjun Nair",9876543210,palayam-hub,101,Bed A,2026-12-01,6500,5000,5000,Aadhaar Card,"1234 5678 9012","Kochi, Kerala"',
+    ].join("\n");
+    const blob = new Blob([sample], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "amanuro-residents-sample.csv";
+    a.click();
+  };
+
+  const handleTransferSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferResident || !transferForm.toRoom.trim()) return;
+    OperationsStore.transferResident({
+      residentId: transferResident.id,
+      toBranchId: transferForm.toBranchId,
+      toRoom: transferForm.toRoom,
+      toBed: transferForm.toBed,
+      notes: transferForm.notes,
+    });
+    setTransferResident(null);
+    loadResidents(selectedBranch);
+  };
+
+  const handleToggleHold = (res: Resident) => {
+    if (res.status === "On Hold") {
+      OperationsStore.toggleResidentHold(res.id);
+      loadResidents(selectedBranch);
+    } else {
+      const reason = prompt(`Put ${res.name} on hold (pause rent dues)? Optional reason:`, "Semester break / Travel");
+      if (reason !== null) {
+        OperationsStore.toggleResidentHold(res.id, reason);
+        loadResidents(selectedBranch);
+      }
+    }
+  };
+
+  const handleAcceptAgreement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agreementResident || !agreementSignature.trim()) return;
+    const updated = OperationsStore.acceptResidentAgreement(agreementResident.id, agreementSignature);
+    if (updated) {
+      setAgreementResident(updated);
+      setAgreementSignature("");
+      loadResidents(selectedBranch);
+    }
+  };
+
   const filteredResidents = residents.filter((r) => {
     const matchesSearch =
       r.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -314,7 +411,18 @@ export default function ResidentsDirectoryPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => {
+                setImportResult(null);
+                setShowImportModal(true);
+              }}
+              className="bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Bulk Import CSV</span>
+            </button>
+
             <button
               onClick={() => {
                 const csv = OperationsStore.exportResidentsCSV(selectedBranch);
@@ -325,7 +433,7 @@ export default function ResidentsDirectoryPage() {
                 a.download = `amanuro-residents-${selectedBranch}.csv`;
                 a.click();
               }}
-              className="bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition"
+              className="bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-amber-400" />
               <span>Export CSV</span>
@@ -333,7 +441,7 @@ export default function ResidentsDirectoryPage() {
 
             <button
               onClick={() => setShowAddModal(true)}
-              className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition shadow-lg shadow-amber-500/20"
+              className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition shadow-lg shadow-amber-500/20 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add New Resident</span>
@@ -355,11 +463,11 @@ export default function ResidentsDirectoryPage() {
           </div>
 
           <div className="flex items-center gap-1.5 self-end sm:self-center overflow-x-auto">
-            {["all", "Active", "Notice", "Checked Out"].map((st) => (
+            {["all", "Active", "Notice", "On Hold", "Checked Out"].map((st) => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
                   statusFilter === st
                     ? "bg-slate-800 text-amber-400 border border-slate-700"
                     : "text-slate-400 hover:text-white"
@@ -398,12 +506,18 @@ export default function ResidentsDirectoryPage() {
                         className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border block ${
                           res.status === "Notice"
                             ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                            : res.status === "On Hold"
+                            ? "bg-sky-500/20 text-sky-300 border-sky-500/40"
                             : res.status === "Checked Out"
                             ? "bg-slate-800 text-slate-400 border-slate-700"
                             : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                         }`}
                       >
-                        {res.status === "Notice" ? "🚨 On Notice" : res.status}
+                        {res.status === "Notice"
+                          ? "🚨 On Notice"
+                          : res.status === "On Hold"
+                          ? "⏸ On Hold"
+                          : res.status}
                       </span>
                     </div>
                   </div>
@@ -488,28 +602,85 @@ export default function ResidentsDirectoryPage() {
 
                 {/* Bottom Actions */}
                 <div className="space-y-2 pt-3 border-t border-slate-800/80">
-                  <div className="flex items-center justify-between gap-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     {/* Kerala Police Form Export Button (Feature A) */}
                     <button
                       onClick={() => setPoliceModalResident(res)}
-                      className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition"
+                      className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition cursor-pointer"
                       title="Generate Kerala Police Tenant Verification Form"
                     >
                       <FileText className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Police Form</span>
+                      <span>Police</span>
                     </button>
+
+                    {/* Rent Agreement Button */}
+                    <button
+                      onClick={() => {
+                        setAgreementResident(res);
+                        setAgreementSignature(res.agreementSignature || "");
+                      }}
+                      className={`px-2 py-1.5 rounded-lg font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                        res.agreementAccepted
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                          : "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700"
+                      }`}
+                      title="Rent Agreement & Rules"
+                    >
+                      <ScrollText className="w-3.5 h-3.5" />
+                      <span>{res.agreementAccepted ? "Signed" : "Agreement"}</span>
+                    </button>
+
+                    {/* Transfer Room / Branch */}
+                    {res.status !== "Checked Out" && (
+                      <button
+                        onClick={() => {
+                          setTransferResident(res);
+                          setTransferForm({
+                            toBranchId: res.branchId,
+                            toRoom: res.roomNo,
+                            toBed: res.bedNo,
+                            notes: "",
+                          });
+                        }}
+                        className="bg-slate-800 hover:bg-sky-950/60 text-slate-300 hover:text-sky-300 border border-slate-700 px-2 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition cursor-pointer"
+                        title="Transfer room or PG branch"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Move</span>
+                      </button>
+                    )}
+
+                    {/* Hold / Resume Rent */}
+                    {res.status !== "Checked Out" && (
+                      <button
+                        onClick={() => handleToggleHold(res)}
+                        className={`px-2 py-1.5 rounded-lg font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                          res.status === "On Hold"
+                            ? "bg-sky-500/20 text-sky-300 border-sky-500/40"
+                            : "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700"
+                        }`}
+                        title={res.status === "On Hold" ? "Resume resident & rent" : "Put resident on hold (pause rent)"}
+                      >
+                        {res.status === "On Hold" ? (
+                          <PlayCircle className="w-3.5 h-3.5" />
+                        ) : (
+                          <PauseCircle className="w-3.5 h-3.5" />
+                        )}
+                        <span>{res.status === "On Hold" ? "Resume" : "Hold"}</span>
+                      </button>
+                    )}
 
                     {/* Notice Period Toggle (Feature B) */}
                     {res.status !== "Checked Out" && (
                       <button
                         onClick={() => setNoticeModalResident(res)}
-                        className={`px-2.5 py-1.5 rounded-lg font-semibold transition ${
+                        className={`px-2 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
                           res.onNotice
                             ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
                             : "bg-slate-800 hover:bg-slate-700 text-slate-300"
                         }`}
                       >
-                        <span>{res.onNotice ? "Edit Notice" : "Mark Notice"}</span>
+                        <span>{res.onNotice ? "Notice" : "Notice"}</span>
                       </button>
                     )}
 
@@ -525,7 +696,7 @@ export default function ResidentsDirectoryPage() {
                             notes: "Security deposit refunded via GPay after room handover.",
                           });
                         }}
-                        className="bg-slate-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 px-2.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-1"
+                        className="bg-slate-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 px-2 py-1.5 rounded-lg font-semibold transition flex items-center gap-1 cursor-pointer"
                         title="Calculate deposit refund and check out"
                       >
                         <Calculator className="w-3.5 h-3.5 text-rose-400" />
@@ -1159,6 +1330,214 @@ export default function ResidentsDirectoryPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Resident CSV Import Modal */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 relative space-y-4">
+            <button onClick={() => setShowImportModal(false)} className="absolute top-5 right-5 text-slate-400 hover:text-white">
+              <X className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Upload className="w-5 h-5 text-emerald-400" />
+                <span>Bulk Import Residents (CSV)</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Upload a CSV exported from Excel/Google Sheets or paste CSV rows below. Required columns: <code>name</code>, <code>phone</code>.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadSampleCsv}
+                className="text-xs bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 px-3 py-1.5 rounded-lg font-semibold cursor-pointer"
+              >
+                Download Sample CSV
+              </button>
+              <label className="text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg font-semibold cursor-pointer">
+                Choose CSV File
+                <input type="file" accept=".csv,text/csv" onChange={handleImportFile} className="hidden" />
+              </label>
+            </div>
+            <form onSubmit={handleBulkImportSubmit} className="space-y-3">
+              <textarea
+                rows={7}
+                value={importCsvText}
+                onChange={(e) => setImportCsvText(e.target.value)}
+                placeholder="name,phone,branch,room,bed,admission_date,rent,deposit,advance_paid,id_type,id_number,address"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs font-mono text-slate-200 focus:outline-none focus:border-emerald-400"
+              />
+              {importResult && (
+                <div className={`text-xs rounded-xl p-3 border ${importResult.imported > 0 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : "bg-rose-500/10 border-rose-500/30 text-rose-300"}`}>
+                  Imported: <strong>{importResult.imported}</strong> • Skipped: <strong>{importResult.skipped}</strong>
+                  {importResult.errors.length > 0 && (
+                    <ul className="mt-1 list-disc list-inside text-[11px] opacity-90">
+                      {importResult.errors.slice(0, 5).map((err, i) => (
+                        <li key={i}>{err}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowImportModal(false)} className="px-4 py-2 text-xs text-slate-400 hover:text-white">
+                  Close
+                </button>
+                <button type="submit" className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-2 rounded-xl text-xs cursor-pointer">
+                  Import Residents
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Room / Branch Transfer Modal */}
+      {transferResident && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 relative space-y-4">
+            <button onClick={() => setTransferResident(null)} className="absolute top-5 right-5 text-slate-400 hover:text-white">
+              <X className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <ArrowLeftRight className="w-5 h-5 text-sky-400" />
+                <span>Transfer Room / Branch</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Move <strong>{transferResident.name}</strong> from Room {transferResident.roomNo} ({transferResident.bedNo}) while keeping all payment &amp; deposit history intact.
+              </p>
+            </div>
+            <form onSubmit={handleTransferSubmit} className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-300 block mb-1">Target PG Branch</label>
+                <select
+                  value={transferForm.toBranchId}
+                  onChange={(e) => setTransferForm({ ...transferForm, toBranchId: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-300 block mb-1">New Room *</label>
+                  <input
+                    type="text"
+                    required
+                    value={transferForm.toRoom}
+                    onChange={(e) => setTransferForm({ ...transferForm, toRoom: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-300 block mb-1">New Bed</label>
+                  <input
+                    type="text"
+                    value={transferForm.toBed}
+                    onChange={(e) => setTransferForm({ ...transferForm, toBed: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <input
+                type="text"
+                placeholder="Reason / notes (optional)"
+                value={transferForm.notes}
+                onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+              />
+              {(transferResident.transferHistory || []).length > 0 && (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-[11px] space-y-1 max-h-28 overflow-y-auto">
+                  <span className="text-slate-400 font-semibold block">Previous Transfers</span>
+                  {transferResident.transferHistory!.map((tr, i) => (
+                    <div key={i} className="text-slate-300">
+                      {tr.date}: {tr.fromRoom}/{tr.fromBed} → {tr.toRoom}/{tr.toBed}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button type="submit" className="w-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm cursor-pointer">
+                Confirm Transfer
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Rent Agreement & Digital Rule Acceptance Modal */}
+      {agreementResident && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white text-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative space-y-4">
+            <button onClick={() => setAgreementResident(null)} className="print:hidden absolute top-5 right-5 text-slate-500 hover:text-slate-900">
+              <X className="w-5 h-5" />
+            </button>
+            <div className="border-b border-slate-200 pb-3">
+              <h2 className="text-xl font-black text-slate-900">Amanuro Stays — Rental Agreement &amp; House Rules</h2>
+              <p className="text-xs text-slate-500">Thiruvananthapuram, Kerala • Phone: +91 6282830532</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl p-4">
+              <div><strong>Resident:</strong> {agreementResident.name}</div>
+              <div><strong>Phone:</strong> {agreementResident.phone}</div>
+              <div><strong>Room / Bed:</strong> {agreementResident.roomNo} / {agreementResident.bedNo}</div>
+              <div><strong>Admission Date:</strong> {agreementResident.admissionDate}</div>
+              <div><strong>Monthly Rent:</strong> ₹{agreementResident.monthlyRent.toLocaleString("en-IN")}</div>
+              <div><strong>Security Deposit:</strong> ₹{agreementResident.securityDeposit.toLocaleString("en-IN")}</div>
+            </div>
+            <div className="text-xs text-slate-700 space-y-2 leading-relaxed">
+              <h3 className="font-bold text-slate-900 uppercase text-[11px]">Key Terms &amp; House Rules</h3>
+              <ol className="list-decimal list-inside space-y-1">
+                <li>Monthly rent is payable on or before the 5th of every month via UPI/Bank Transfer/Cash.</li>
+                <li>A minimum <strong>30-day prior notice</strong> is mandatory before vacating for full security deposit refund.</li>
+                <li>Valid government photo ID (Aadhaar/Passport/DL) is mandatory for Kerala Police verification.</li>
+                <li>Smoking, alcohol, illegal substances, and loud disturbances inside premises are strictly prohibited.</li>
+                <li>Residents are responsible for property fittings; any damage cost will be deducted from the deposit.</li>
+                <li>Visitors are restricted to designated common areas during permitted hours only.</li>
+              </ol>
+            </div>
+
+            {agreementResident.agreementAccepted ? (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-800">
+                <strong>Digitally Signed &amp; Accepted:</strong> {agreementResident.agreementSignature || agreementResident.name}
+                {agreementResident.agreementAcceptedAt && (
+                  <span className="block text-[11px] text-emerald-700 mt-0.5">
+                    Timestamp: {agreementResident.agreementAcceptedAt.slice(0, 19).replace("T", " ")}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleAcceptAgreement} className="print:hidden bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+                <label className="block text-xs font-bold text-slate-800">Record Digital Signature (Full Name)</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={agreementSignature}
+                    onChange={(e) => setAgreementSignature(e.target.value)}
+                    placeholder={`e.g. ${agreementResident.name}`}
+                    className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900"
+                  />
+                  <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer">
+                    Sign &amp; Accept
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="print:hidden flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                onClick={() => window.print()}
+                className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+              </button>
+            </div>
           </div>
         </div>
       )}

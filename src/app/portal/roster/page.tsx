@@ -13,6 +13,8 @@ import {
   X,
   Building2,
   Sparkles,
+  ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -20,9 +22,11 @@ import {
   PGBranch,
   PortalUser,
   StaffSchedule,
+  AttendanceStatus,
   WEEKDAYS,
   Weekday,
 } from "@/lib/operations-store";
+import { SYNC_EVENT } from "@/lib/supabase-sync";
 
 export default function StaffRosterPage() {
   const [currentUser, setCurrentUser] = useState<PortalUser>(() =>
@@ -32,14 +36,20 @@ export default function StaffRosterPage() {
   const [branches, setBranches] = useState<PGBranch[]>([]);
   const [schedules, setSchedules] = useState<StaffSchedule[]>([]);
   const [dayFilter, setDayFilter] = useState<"all" | "today" | Weekday>("today");
+  const [activeTab, setActiveTab] = useState<"roster" | "payroll">("roster");
   const [showAddModal, setShowAddModal] = useState(false);
 
   const [todayStr, setTodayStr] = useState<string>("");
   const [todayWeekday, setTodayWeekday] = useState<Weekday>("Mon");
+  const [selectedMonth, setSelectedMonth] = useState<string>("");
+  const [attendanceDate, setAttendanceDate] = useState<string>("");
 
   useEffect(() => {
     const now = new Date();
-    setTodayStr(now.toISOString().slice(0, 10));
+    const today = now.toISOString().slice(0, 10);
+    setTodayStr(today);
+    setAttendanceDate(today);
+    setSelectedMonth(today.slice(0, 7));
     setTodayWeekday(WEEKDAYS[now.getDay()]);
   }, []);
 
@@ -52,6 +62,9 @@ export default function StaffRosterPage() {
     days: ["Mon", "Wed", "Fri"] as Weekday[],
     timeSlot: "09:00 AM - 12:00 PM",
     tasks: "Common areas, bathrooms, corridors & waste disposal",
+    wageType: "Monthly" as "Monthly" | "Per Day",
+    monthlySalary: 8000,
+    dailyRate: 450,
     notes: "",
   });
 
@@ -63,6 +76,9 @@ export default function StaffRosterPage() {
     } else {
       loadSchedules(selectedBranch);
     }
+    const onSync = () => loadSchedules(selectedBranch);
+    window.addEventListener(SYNC_EVENT, onSync);
+    return () => window.removeEventListener(SYNC_EVENT, onSync);
   }, [selectedBranch, currentUser]);
 
   const loadSchedules = (branch: string) => {
@@ -110,6 +126,9 @@ export default function StaffRosterPage() {
       days: formData.days,
       timeSlot: formData.timeSlot.trim() || "09:00 AM - 12:00 PM",
       tasks: formData.tasks.trim(),
+      wageType: formData.wageType,
+      monthlySalary: Number(formData.monthlySalary) || 0,
+      dailyRate: Number(formData.dailyRate) || 0,
       notes: formData.notes.trim(),
       active: true,
     });
@@ -124,6 +143,9 @@ export default function StaffRosterPage() {
       days: ["Mon", "Wed", "Fri"],
       timeSlot: "09:00 AM - 12:00 PM",
       tasks: "Common areas, bathrooms, corridors & waste disposal",
+      wageType: "Monthly",
+      monthlySalary: 8000,
+      dailyRate: 450,
       notes: "",
     });
     loadSchedules(selectedBranch);
@@ -131,6 +153,37 @@ export default function StaffRosterPage() {
 
   const handleToggleDone = (id: string) => {
     OperationsStore.toggleStaffDutyDone(id, todayStr);
+    loadSchedules(selectedBranch);
+  };
+
+  const handleWardenVerify = (s: StaffSchedule) => {
+    const note = prompt(
+      `Warden verification note for ${s.staffName}'s cleaning duty (${todayStr}):`,
+      "Checked & approved — clean and neat."
+    );
+    if (note === null) return;
+    OperationsStore.verifyStaffDuty(s.id, todayStr, currentUser.name, note, true);
+    loadSchedules(selectedBranch);
+  };
+
+  const handleMarkAttendance = (id: string, status: AttendanceStatus) => {
+    if (!attendanceDate) return;
+    OperationsStore.markStaffAttendance(id, attendanceDate, status);
+    loadSchedules(selectedBranch);
+  };
+
+  const handlePaySalary = (s: StaffSchedule, amount: number) => {
+    if (!selectedMonth) return;
+    if (!confirm(`Record salary payment of ₹${amount.toLocaleString("en-IN")} to ${s.staffName} for ${selectedMonth}? This also logs a 'Staff Salaries' expense.`)) {
+      return;
+    }
+    OperationsStore.recordStaffSalaryPayment({
+      scheduleId: s.id,
+      month: selectedMonth,
+      amount,
+      mode: "UPI",
+      recordedBy: currentUser.name,
+    });
     loadSchedules(selectedBranch);
   };
 
@@ -234,6 +287,30 @@ export default function StaffRosterPage() {
           </div>
         </div>
 
+        {/* Mode Tabs: Daily Roster vs Attendance & Payroll */}
+        <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl p-1 w-fit">
+          <button
+            onClick={() => setActiveTab("roster")}
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              activeTab === "roster" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <CalendarCheck className="w-4 h-4" />
+            <span>Cleaning Roster &amp; Warden Verify</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("payroll")}
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              activeTab === "payroll" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
+            <span>Attendance &amp; Payroll Register</span>
+          </button>
+        </div>
+
+        {activeTab === "roster" ? (
+        <>
         {/* Weekday Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
           {[
@@ -379,6 +456,23 @@ export default function StaffRosterPage() {
                       <span>{isDoneToday ? "Done" : "Mark Done"}</span>
                     </button>
 
+                    <button
+                      onClick={() => handleWardenVerify(s)}
+                      className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                        s.verifiedRecords?.[todayStr]
+                          ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                          : "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700"
+                      }`}
+                      title={
+                        s.verifiedRecords?.[todayStr]
+                          ? `Verified by ${s.verifiedRecords[todayStr].verifiedBy}`
+                          : "Warden sign-off for today's cleaning"
+                      }
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{s.verifiedRecords?.[todayStr] ? "Verified" : "Verify"}</span>
+                    </button>
+
                     <a
                       href={buildWhatsAppLink(s)}
                       target="_blank"
@@ -386,7 +480,7 @@ export default function StaffRosterPage() {
                       className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 py-1.5 rounded-xl text-xs transition"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
-                      <span>WhatsApp Remind</span>
+                      <span>Remind</span>
                     </a>
 
                     <button
@@ -405,9 +499,141 @@ export default function StaffRosterPage() {
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  {s.verifiedRecords?.[todayStr] && (
+                    <div className="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1">
+                      ✓ Warden verified by <strong>{s.verifiedRecords[todayStr].verifiedBy}</strong>
+                      {s.verifiedRecords[todayStr].note ? ` — ${s.verifiedRecords[todayStr].note}` : ""}
+                    </div>
+                  )}
                 </div>
               );
             })}
+          </div>
+        )}
+        </>
+        ) : (
+          /* Attendance & Payroll Register Tab */
+          <div className="space-y-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <div>
+                  <label className="block text-[10px] text-slate-400 uppercase font-semibold mb-1">Mark Attendance Date</label>
+                  <input
+                    type="date"
+                    value={attendanceDate}
+                    onChange={(e) => {
+                      setAttendanceDate(e.target.value);
+                      if (e.target.value) setSelectedMonth(e.target.value.slice(0, 7));
+                    }}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 uppercase font-semibold mb-1">Payroll Month</label>
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div className="text-xs text-slate-400">
+                P = Present • H = Half Day • L = Leave • A = Absent
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-950 border-b border-slate-800 text-slate-400 uppercase text-[11px]">
+                      <th className="py-3 px-4">Staff / Role</th>
+                      <th className="py-3 px-4">Attendance ({attendanceDate})</th>
+                      <th className="py-3 px-4">Month Summary ({selectedMonth})</th>
+                      <th className="py-3 px-4">Wage Rate</th>
+                      <th className="py-3 px-4">Payable</th>
+                      <th className="py-3 px-4 text-right">Payout</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {schedules.map((s) => {
+                      const currentAtt = s.attendance?.[attendanceDate];
+                      const payroll = OperationsStore.calculateStaffMonthlyPayroll(s, selectedMonth || "");
+                      return (
+                        <tr key={s.id} className="hover:bg-slate-800/30">
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-white">{s.staffName}</div>
+                            <div className="text-[11px] text-slate-400">{s.role} • {branchNameFor(s.branchId)}</div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-1">
+                              {(["Present", "Half Day", "Leave", "Absent"] as AttendanceStatus[]).map((st) => {
+                                const code = st === "Half Day" ? "H" : st[0];
+                                const active = currentAtt === st;
+                                const activeCls =
+                                  st === "Present"
+                                    ? "bg-emerald-500 text-slate-950"
+                                    : st === "Half Day"
+                                    ? "bg-amber-500 text-slate-950"
+                                    : st === "Leave"
+                                    ? "bg-sky-500 text-slate-950"
+                                    : "bg-rose-500 text-white";
+                                return (
+                                  <button
+                                    key={st}
+                                    onClick={() => handleMarkAttendance(s.id, st)}
+                                    title={st}
+                                    className={`w-7 h-7 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                      active ? `${activeCls} border-transparent` : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                                    }`}
+                                  >
+                                    {code}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-slate-300">
+                            <span className="text-emerald-400 font-semibold">{payroll.presentDays}P</span>{" "}
+                            <span className="text-amber-300">{payroll.halfDays}H</span>{" "}
+                            <span className="text-sky-400">{payroll.leaveDays}L</span>{" "}
+                            <span className="text-rose-400">{payroll.absentDays}A</span>
+                          </td>
+                          <td className="py-3 px-4 text-slate-300">
+                            {s.wageType === "Per Day"
+                              ? `₹${s.dailyRate || 0}/day`
+                              : `₹${s.monthlySalary || 0}/mo`}
+                          </td>
+                          <td className="py-3 px-4 font-bold text-emerald-400 text-sm">
+                            ₹{payroll.calculatedPay.toLocaleString("en-IN")}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {payroll.isPaid ? (
+                              <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 rounded-lg">
+                                Paid ({payroll.paidRecord?.paidDate})
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handlePaySalary(s, payroll.calculatedPay)}
+                                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                              >
+                                Pay &amp; Log Expense
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {schedules.length === 0 && (
+                <div className="p-10 text-center text-xs text-slate-500">
+                  Add staff members in the roster first to track daily attendance &amp; monthly payroll.
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>
@@ -540,6 +766,40 @@ export default function StaffRosterPage() {
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Wage Type
+                  </label>
+                  <select
+                    value={formData.wageType}
+                    onChange={(e) =>
+                      setFormData({ ...formData, wageType: e.target.value as "Monthly" | "Per Day" })
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  >
+                    <option value="Monthly">Monthly Salary</option>
+                    <option value="Per Day">Per Day Wage</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    {formData.wageType === "Monthly" ? "Monthly Salary (₹)" : "Daily Rate (₹)"}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={formData.wageType === "Monthly" ? formData.monthlySalary : formData.dailyRate}
+                    onChange={(e) =>
+                      formData.wageType === "Monthly"
+                        ? setFormData({ ...formData, monthlySalary: Number(e.target.value) })
+                        : setFormData({ ...formData, dailyRate: Number(e.target.value) })
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
+                  />
                 </div>
               </div>
 
