@@ -9,24 +9,13 @@
 -- Note: Uses TEXT primary keys so both app-generated IDs and UUIDs work seamlessly.
 -- ====================================================================
 
--- 0. Clean up previous versions (WARNING: drops existing data if re-run!)
--- Comment out these DROP lines if you only want to add new tables without resetting data.
-DROP TABLE IF EXISTS public.assets CASCADE;
-DROP TABLE IF EXISTS public.booking_tokens CASCADE;
-DROP TABLE IF EXISTS public.pg_rooms CASCADE;
-DROP TABLE IF EXISTS public.staff_schedules CASCADE;
-DROP TABLE IF EXISTS public.recurring_bills CASCADE;
-DROP TABLE IF EXISTS public.onboarding_applications CASCADE;
-DROP TABLE IF EXISTS public.maintenance_tickets CASCADE;
-DROP TABLE IF EXISTS public.advance_deposits CASCADE;
-DROP TABLE IF EXISTS public.rent_payments CASCADE;
-DROP TABLE IF EXISTS public.expenses CASCADE;
-DROP TABLE IF EXISTS public.residents CASCADE;
-DROP TABLE IF EXISTS public.portal_users CASCADE;
-DROP TABLE IF EXISTS public.pg_branches CASCADE;
+-- ====================================================================
+-- SAFE / IDEMPOTENT: No DROP TABLE statements! Re-running this script
+-- will NOT delete or overwrite any existing live data.
+-- ====================================================================
 
 -- 1. PG Branches Table
-CREATE TABLE public.pg_branches (
+CREATE TABLE IF NOT EXISTS public.pg_branches (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   locality TEXT NOT NULL,
@@ -39,6 +28,9 @@ CREATE TABLE public.pg_branches (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Safely ensure new columns exist on older databases
+ALTER TABLE public.pg_branches ADD COLUMN IF NOT EXISTS house_rules TEXT;
+
 -- Seed Initial PG Branches
 INSERT INTO public.pg_branches (id, name, locality, address, total_beds, status)
 VALUES
@@ -49,7 +41,7 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- 2. Residents Table (with Hold, Checkout, Agreement & Transfer History)
-CREATE TABLE public.residents (
+CREATE TABLE IF NOT EXISTS public.residents (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
@@ -95,7 +87,7 @@ CREATE TABLE public.residents (
 );
 
 -- 3. Rent Payments Table (Supports Partial Payments)
-CREATE TABLE public.rent_payments (
+CREATE TABLE IF NOT EXISTS public.rent_payments (
   id TEXT PRIMARY KEY,
   resident_id TEXT,
   resident_name TEXT NOT NULL,
@@ -113,7 +105,7 @@ CREATE TABLE public.rent_payments (
 );
 
 -- 4. Advance / Security Deposits Ledger
-CREATE TABLE public.advance_deposits (
+CREATE TABLE IF NOT EXISTS public.advance_deposits (
   id TEXT PRIMARY KEY,
   resident_id TEXT,
   resident_name TEXT NOT NULL,
@@ -129,7 +121,7 @@ CREATE TABLE public.advance_deposits (
 );
 
 -- 5. Expenses Table
-CREATE TABLE public.expenses (
+CREATE TABLE IF NOT EXISTS public.expenses (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   category TEXT NOT NULL,
@@ -143,7 +135,7 @@ CREATE TABLE public.expenses (
 );
 
 -- 6. Maintenance Tickets Table
-CREATE TABLE public.maintenance_tickets (
+CREATE TABLE IF NOT EXISTS public.maintenance_tickets (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   room_no TEXT NOT NULL,
@@ -166,7 +158,7 @@ CREATE TABLE public.maintenance_tickets (
 );
 
 -- 7. Digital Onboarding Applications (with Rule Acceptance & Signature)
-CREATE TABLE public.onboarding_applications (
+CREATE TABLE IF NOT EXISTS public.onboarding_applications (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
@@ -196,7 +188,7 @@ CREATE TABLE public.onboarding_applications (
 );
 
 -- 8. Portal Users & Staff Credentials
-CREATE TABLE public.portal_users (
+CREATE TABLE IF NOT EXISTS public.portal_users (
   id TEXT PRIMARY KEY,
   username TEXT UNIQUE NOT NULL,
   password TEXT NOT NULL,
@@ -217,7 +209,7 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- 9. Recurring Utility Bills (Wi-Fi, KSEB, Water)
-CREATE TABLE public.recurring_bills (
+CREATE TABLE IF NOT EXISTS public.recurring_bills (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   category TEXT NOT NULL,
@@ -235,7 +227,7 @@ CREATE TABLE public.recurring_bills (
 );
 
 -- 10. Staff Roster, Cleaning Verification & Payroll Register
-CREATE TABLE public.staff_schedules (
+CREATE TABLE IF NOT EXISTS public.staff_schedules (
   id TEXT PRIMARY KEY,
   staff_name TEXT NOT NULL,
   role TEXT NOT NULL,
@@ -258,7 +250,7 @@ CREATE TABLE public.staff_schedules (
 );
 
 -- 11. PG Rooms Catalog (for Visual Room / Bed Availability Grid)
-CREATE TABLE public.pg_rooms (
+CREATE TABLE IF NOT EXISTS public.pg_rooms (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   room_no TEXT NOT NULL,
@@ -271,7 +263,7 @@ CREATE TABLE public.pg_rooms (
 );
 
 -- 12. Booking Tokens & Cancellation Tracking
-CREATE TABLE public.booking_tokens (
+CREATE TABLE IF NOT EXISTS public.booking_tokens (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   prospect_name TEXT NOT NULL,
@@ -291,7 +283,7 @@ CREATE TABLE public.booking_tokens (
 );
 
 -- 13. Room-wise Asset Inventory
-CREATE TABLE public.assets (
+CREATE TABLE IF NOT EXISTS public.assets (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
   room_no TEXT NOT NULL,
@@ -322,16 +314,29 @@ ALTER TABLE public.pg_rooms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.booking_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.assets ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Public access pg_branches" ON public.pg_branches;
 CREATE POLICY "Public access pg_branches" ON public.pg_branches FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access residents" ON public.residents;
 CREATE POLICY "Public access residents" ON public.residents FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access rent_payments" ON public.rent_payments;
 CREATE POLICY "Public access rent_payments" ON public.rent_payments FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access advance_deposits" ON public.advance_deposits;
 CREATE POLICY "Public access advance_deposits" ON public.advance_deposits FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access expenses" ON public.expenses;
 CREATE POLICY "Public access expenses" ON public.expenses FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access maintenance_tickets" ON public.maintenance_tickets;
 CREATE POLICY "Public access maintenance_tickets" ON public.maintenance_tickets FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access onboarding_applications" ON public.onboarding_applications;
 CREATE POLICY "Public access onboarding_applications" ON public.onboarding_applications FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access portal_users" ON public.portal_users;
 CREATE POLICY "Public access portal_users" ON public.portal_users FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access recurring_bills" ON public.recurring_bills;
 CREATE POLICY "Public access recurring_bills" ON public.recurring_bills FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access staff_schedules" ON public.staff_schedules;
 CREATE POLICY "Public access staff_schedules" ON public.staff_schedules FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access pg_rooms" ON public.pg_rooms;
 CREATE POLICY "Public access pg_rooms" ON public.pg_rooms FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access booking_tokens" ON public.booking_tokens;
 CREATE POLICY "Public access booking_tokens" ON public.booking_tokens FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Public access assets" ON public.assets;
 CREATE POLICY "Public access assets" ON public.assets FOR ALL USING (true) WITH CHECK (true);
