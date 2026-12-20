@@ -31,6 +31,8 @@ import {
   PlayCircle,
   ScrollText,
   Pencil,
+  Copy,
+  CheckCircle2,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -38,6 +40,7 @@ import {
   PGBranch,
   Resident,
   PortalUser,
+  DEFAULT_HOUSE_RULES,
 } from "@/lib/operations-store";
 import { SYNC_EVENT } from "@/lib/supabase-sync";
 
@@ -72,6 +75,9 @@ export default function ResidentsDirectoryPage() {
 
   const [agreementResident, setAgreementResident] = useState<Resident | null>(null);
   const [agreementSignature, setAgreementSignature] = useState("");
+  const [editingAgreementRules, setEditingAgreementRules] = useState(false);
+  const [agreementRulesDraft, setAgreementRulesDraft] = useState("");
+  const [copiedSignLink, setCopiedSignLink] = useState(false);
 
   // Edit Resident Modal
   const [editingResident, setEditingResident] = useState<Resident | null>(null);
@@ -1591,15 +1597,42 @@ export default function ResidentsDirectoryPage() {
       )}
 
       {/* Printable Rent Agreement & Digital Rule Acceptance Modal */}
-      {agreementResident && (
+      {agreementResident && (() => {
+        const agreementBranch = branches.find((b) => b.id === agreementResident.branchId);
+        const rawRules = agreementBranch?.houseRules?.trim() || DEFAULT_HOUSE_RULES;
+        const ruleLines = rawRules
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const signLink =
+          typeof window !== "undefined"
+            ? `${window.location.origin}/agreement/${agreementResident.id}`
+            : `/agreement/${agreementResident.id}`;
+        const cleanWa = (agreementResident.whatsapp || agreementResident.phone || "").replace(/\D/g, "");
+        const waNumber = cleanWa.startsWith("91") ? cleanWa : `91${cleanWa}`;
+        const waShareUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(
+          `Hi ${agreementResident.name},\n\nPlease review and digitally sign your Rental Agreement & House Rules for *${agreementBranch?.name || "Amanuro Stays"}* (Room ${agreementResident.roomNo}) using the secure link below:\n\n${signLink}\n\nThank you!`
+        )}`;
+
+        return (
         <div className="printable-modal-backdrop fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
           <div className="printable-modal-card bg-white text-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative space-y-4">
-            <button onClick={() => setAgreementResident(null)} className="print:hidden absolute top-5 right-5 text-slate-500 hover:text-slate-900">
+            <button onClick={() => { setAgreementResident(null); setEditingAgreementRules(false); }} className="print:hidden absolute top-5 right-5 text-slate-500 hover:text-slate-900">
               <X className="w-5 h-5" />
             </button>
-            <div className="border-b border-slate-200 pb-3">
-              <h2 className="text-xl font-black text-slate-900">Amanuro Stays — Rental Agreement &amp; House Rules</h2>
-              <p className="text-xs text-slate-500">Thiruvananthapuram, Kerala • Phone: +91 6282830532</p>
+            <div className="border-b border-slate-200 pb-3 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-black text-slate-900">Amanuro Stays — Rental Agreement &amp; House Rules</h2>
+                <p className="text-xs text-slate-500">
+                  {agreementBranch?.name || "Amanuro Stays"} • {agreementBranch?.address || "Thiruvananthapuram, Kerala"} • Phone: {agreementBranch?.phone || "+91 6282830532"}
+                </p>
+              </div>
+              {agreementResident.agreementAccepted && (
+                <div className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-300 text-emerald-700 px-3 py-1 rounded-full text-[11px] font-bold shrink-0">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>Verified</span>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl p-4">
               <div><strong>Resident:</strong> {agreementResident.name}</div>
@@ -1610,43 +1643,127 @@ export default function ResidentsDirectoryPage() {
               <div><strong>Security Deposit:</strong> ₹{agreementResident.securityDeposit.toLocaleString("en-IN")}</div>
             </div>
             <div className="text-xs text-slate-700 space-y-2 leading-relaxed">
-              <h3 className="font-bold text-slate-900 uppercase text-[11px]">Key Terms &amp; House Rules</h3>
-              <ol className="list-decimal list-inside space-y-1">
-                <li>Monthly rent is payable on or before the 5th of every month via UPI/Bank Transfer/Cash.</li>
-                <li>A minimum <strong>30-day prior notice</strong> is mandatory before vacating for full security deposit refund.</li>
-                <li>Valid government photo ID (Aadhaar/Passport/DL) is mandatory for Kerala Police verification.</li>
-                <li>Smoking, alcohol, illegal substances, and loud disturbances inside premises are strictly prohibited.</li>
-                <li>Residents are responsible for property fittings; any damage cost will be deducted from the deposit.</li>
-                <li>Visitors are restricted to designated common areas during permitted hours only.</li>
-              </ol>
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-slate-900 uppercase text-[11px]">Key Terms &amp; House Rules</h3>
+                {!editingAgreementRules && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAgreementRulesDraft(rawRules);
+                      setEditingAgreementRules(true);
+                    }}
+                    className="print:hidden text-[11px] font-semibold text-amber-700 hover:text-amber-800 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" /> Edit Rules for This PG
+                  </button>
+                )}
+              </div>
+
+              {editingAgreementRules ? (
+                <div className="print:hidden space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <p className="text-[11px] text-slate-500">One rule per line. Saving updates all future agreements for <strong>{agreementBranch?.locality || "this PG"}</strong>.</p>
+                  <textarea
+                    rows={6}
+                    value={agreementRulesDraft}
+                    onChange={(e) => setAgreementRulesDraft(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2.5 text-xs text-slate-900 leading-relaxed"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingAgreementRules(false)}
+                      className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (agreementBranch) {
+                          OperationsStore.updateBranch(agreementBranch.id, { houseRules: agreementRulesDraft });
+                          setBranches(OperationsStore.getBranches());
+                        }
+                        setEditingAgreementRules(false);
+                      }}
+                      className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3.5 py-1.5 rounded-lg text-xs cursor-pointer"
+                    >
+                      Save House Rules
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <ol className="list-decimal list-inside space-y-1">
+                  {ruleLines.map((rule, idx) => (
+                    <li key={idx}>{rule}</li>
+                  ))}
+                </ol>
+              )}
             </div>
 
             {agreementResident.agreementAccepted ? (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-800">
-                <strong>Digitally Signed &amp; Accepted:</strong> {agreementResident.agreementSignature || agreementResident.name}
-                {agreementResident.agreementAcceptedAt && (
-                  <span className="block text-[11px] text-emerald-700 mt-0.5">
-                    Timestamp: {agreementResident.agreementAcceptedAt.slice(0, 19).replace("T", " ")}
-                  </span>
-                )}
+              <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl p-4 text-xs text-emerald-900 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="font-black text-emerald-800 text-sm">✓ Digitally Signed &amp; Verified</div>
+                  <div className="mt-0.5">
+                    Signed by: <strong className="italic font-serif text-sm">{agreementResident.agreementSignature || agreementResident.name}</strong>
+                  </div>
+                  {agreementResident.agreementAcceptedAt && (
+                    <span className="block text-[11px] text-emerald-700 mt-0.5">
+                      Verified Timestamp: {agreementResident.agreementAcceptedAt.slice(0, 19).replace("T", " ")} UTC
+                    </span>
+                  )}
+                </div>
               </div>
             ) : (
-              <form onSubmit={handleAcceptAgreement} className="print:hidden bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
-                <label className="block text-xs font-bold text-slate-800">Record Digital Signature (Full Name)</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={agreementSignature}
-                    onChange={(e) => setAgreementSignature(e.target.value)}
-                    placeholder={`e.g. ${agreementResident.name}`}
-                    className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900"
-                  />
-                  <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer">
-                    Sign &amp; Accept
-                  </button>
+              <div className="print:hidden space-y-3">
+                <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-2">
+                  <div className="text-xs font-bold text-sky-900">Share Link for Tenant Digital Signature</div>
+                  <p className="text-[11px] text-sky-800">Send this link to <strong>{agreementResident.name}</strong> so they can review the rules and sign directly from their phone.</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(signLink);
+                        setCopiedSignLink(true);
+                        setTimeout(() => setCopiedSignLink(false), 2000);
+                      }}
+                      className="bg-white hover:bg-slate-50 border border-sky-300 text-sky-800 font-semibold px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{copiedSignLink ? "Copied Link!" : "Copy Sign Link"}</span>
+                    </button>
+                    <a
+                      href={waShareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1.5"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Send on WhatsApp</span>
+                    </a>
+                  </div>
                 </div>
-              </form>
+
+                <form onSubmit={handleAcceptAgreement} className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+                  <label className="block text-[11px] font-bold text-slate-800">Or Record Signature Manually (Full Name)</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={agreementSignature}
+                      onChange={(e) => setAgreementSignature(e.target.value)}
+                      placeholder={`e.g. ${agreementResident.name}`}
+                      className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900"
+                    />
+                    <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer">
+                      Sign &amp; Accept
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
 
             <div className="print:hidden flex justify-end gap-2 pt-2 border-t border-slate-200">
@@ -1659,7 +1776,8 @@ export default function ResidentsDirectoryPage() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Edit Resident Details Modal */}
       {editingResident && (

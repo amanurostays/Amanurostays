@@ -19,6 +19,7 @@ import {
   OperationsStore,
   PGBranch,
   PortalUser,
+  DEFAULT_HOUSE_RULES,
 } from "@/lib/operations-store";
 
 export default function LocationsManagerPage() {
@@ -39,6 +40,7 @@ export default function LocationsManagerPage() {
     phone: "+91 6282830532",
     totalBeds: 45,
     status: "Active" as "Active" | "Coming Soon",
+    houseRules: DEFAULT_HOUSE_RULES,
   });
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export default function LocationsManagerPage() {
         phone: formData.phone,
         totalBeds: Number(formData.totalBeds),
         status: formData.status,
+        houseRules: formData.houseRules,
       });
       setEditingBranch(null);
     } else {
@@ -77,6 +80,7 @@ export default function LocationsManagerPage() {
         phone: formData.phone,
         totalBeds: Number(formData.totalBeds),
         status: formData.status,
+        houseRules: formData.houseRules,
       });
     }
 
@@ -88,6 +92,7 @@ export default function LocationsManagerPage() {
       phone: "+91 6282830532",
       totalBeds: 45,
       status: "Active",
+      houseRules: DEFAULT_HOUSE_RULES,
     });
     loadBranches();
   };
@@ -101,6 +106,7 @@ export default function LocationsManagerPage() {
       phone: branch.phone || "+91 6282830532",
       totalBeds: branch.totalBeds,
       status: branch.status,
+      houseRules: branch.houseRules || DEFAULT_HOUSE_RULES,
     });
     setShowAddModal(true);
   };
@@ -162,6 +168,7 @@ export default function LocationsManagerPage() {
                 phone: "+91 6282830532",
                 totalBeds: 45,
                 status: "Active",
+                houseRules: DEFAULT_HOUSE_RULES,
               });
               setShowAddModal(true);
             }}
@@ -376,6 +383,19 @@ export default function LocationsManagerPage() {
                     <option value="Coming Soon">Coming Soon / Expansion</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  House Rules for This PG <span className="text-slate-500 font-normal">(one rule per line)</span>
+                </label>
+                <textarea
+                  rows={5}
+                  value={formData.houseRules}
+                  onChange={(e) => setFormData({ ...formData, houseRules: e.target.value })}
+                  placeholder="Enter one rule per line..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-400 leading-relaxed"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3">

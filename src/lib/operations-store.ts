@@ -19,6 +19,15 @@ export interface PortalUser {
   assignedBranchId?: string; // Optional for staff
 }
 
+export const DEFAULT_HOUSE_RULES = [
+  "Monthly rent is payable on or before the 5th of every month via UPI / Bank Transfer / Cash.",
+  "A minimum 30-day prior notice is mandatory before vacating for full security deposit refund.",
+  "Valid government photo ID (Aadhaar / Passport / DL) is mandatory for Kerala Police verification.",
+  "Smoking, alcohol, illegal substances, and loud disturbances inside premises are strictly prohibited.",
+  "Residents are responsible for property fittings; any damage cost will be deducted from the deposit.",
+  "Visitors are restricted to designated common areas during permitted hours only.",
+].join("\n");
+
 export interface PGBranch {
   id: string;
   name: string;
@@ -27,6 +36,7 @@ export interface PGBranch {
   phone?: string;
   totalBeds: number;
   status: "Active" | "Coming Soon";
+  houseRules?: string; // Newline-separated list of branch-specific house rules
 }
 
 export interface TransferRecord {
@@ -821,6 +831,34 @@ export class OperationsStore {
       });
     }
     return newPayment;
+  }
+
+  static updatePayment(
+    id: string,
+    updates: Partial<RentPayment>
+  ): RentPayment | null {
+    const list = this.getPayments();
+    const index = list.findIndex((p) => p.id === id);
+    if (index === -1) return null;
+    const updated: RentPayment = {
+      ...list[index],
+      ...updates,
+      amount: updates.amount !== undefined ? Number(updates.amount) : list[index].amount,
+    };
+    list[index] = updated;
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.PAYMENTS, JSON.stringify(list));
+      upsertRowAsync("rent_payments", updated as unknown as Record<string, unknown>);
+    }
+    return updated;
+  }
+
+  static deletePayment(id: string): void {
+    const list = this.getPayments().filter((p) => p.id !== id);
+    if (this.isClient()) {
+      localStorage.setItem(STORAGE_KEYS.PAYMENTS, JSON.stringify(list));
+      deleteRowAsync("rent_payments", id);
+    }
   }
 
   // --- Expenses ---

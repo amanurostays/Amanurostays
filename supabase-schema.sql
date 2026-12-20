@@ -35,6 +35,7 @@ CREATE TABLE public.pg_branches (
   phone TEXT DEFAULT '+91 6282830532',
   total_beds INT NOT NULL DEFAULT 45,
   status TEXT DEFAULT 'Active',
+  house_rules TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
