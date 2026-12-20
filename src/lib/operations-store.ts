@@ -639,7 +639,9 @@ export class OperationsStore {
       ...resident,
       id: "res-" + Date.now(),
       securityDeposit,
-      advancePaid,
+      // Set to 0 initially when an advance ledger record is created below,
+      // otherwise recordAdvance() would double-count the opening advance.
+      advancePaid: advancePaid > 0 && this.isClient() ? 0 : advancePaid,
       advanceStatus: resident.advanceStatus || advanceStatus,
       status: resident.status || "Active",
       paymentStatus: resident.paymentStatus || "Pending",

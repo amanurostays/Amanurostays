@@ -30,6 +30,7 @@ import {
   PauseCircle,
   PlayCircle,
   ScrollText,
+  Pencil,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -71,6 +72,30 @@ export default function ResidentsDirectoryPage() {
 
   const [agreementResident, setAgreementResident] = useState<Resident | null>(null);
   const [agreementSignature, setAgreementSignature] = useState("");
+
+  // Edit Resident Modal
+  const [editingResident, setEditingResident] = useState<Resident | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: "",
+    phone: "",
+    whatsapp: "",
+    branchId: "palayam-hub",
+    roomNo: "",
+    bedNo: "Bed A",
+    admissionDate: "",
+    monthlyRent: 6500,
+    securityDeposit: 5000,
+    advancePaid: 0,
+    idType: "Aadhaar Card",
+    idNumber: "",
+    idProofUrl: "",
+    permanentAddress: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
+    workplaceOrCollege: "",
+    bloodGroup: "O+",
+    notes: "",
+  });
 
   // Notice Form State
   const [noticeFormDate, setNoticeFormDate] = useState("");
@@ -334,6 +359,88 @@ export default function ResidentsDirectoryPage() {
       setAgreementSignature("");
       loadResidents(selectedBranch);
     }
+  };
+
+  const openEditResident = (res: Resident) => {
+    setEditingResident(res);
+    setEditForm({
+      name: res.name || "",
+      phone: res.phone || "",
+      whatsapp: res.whatsapp || "",
+      branchId: res.branchId || "palayam-hub",
+      roomNo: res.roomNo || "",
+      bedNo: res.bedNo || "Bed A",
+      admissionDate: res.admissionDate || "",
+      monthlyRent: Number(res.monthlyRent || 0),
+      securityDeposit: Number(res.securityDeposit || 0),
+      advancePaid: Number(res.advancePaid || 0),
+      idType: res.idType || "Aadhaar Card",
+      idNumber: res.idNumber || "",
+      idProofUrl: res.idProofUrl || "",
+      permanentAddress: res.permanentAddress || "",
+      emergencyContactName: res.emergencyContactName || "",
+      emergencyContactPhone: res.emergencyContactPhone || "",
+      workplaceOrCollege: res.workplaceOrCollege || "",
+      bloodGroup: res.bloodGroup || "O+",
+      notes: res.notes || "",
+    });
+  };
+
+  const handleEditImageCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setEditForm((prev) => ({ ...prev, idProofUrl: reader.result as string }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveEditResident = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingResident) return;
+    if (!editForm.name.trim() || !editForm.phone.trim() || !editForm.roomNo.trim()) {
+      alert("Please fill in Name, Phone, and Room Number.");
+      return;
+    }
+
+    const cleanWhatsapp = (editForm.whatsapp || editForm.phone).replace(/\D/g, "");
+    const securityDeposit = Number(editForm.securityDeposit || 0);
+    const advancePaid = Number(editForm.advancePaid || 0);
+    let advanceStatus: Resident["advanceStatus"] = editingResident.advanceStatus;
+    if (advancePaid >= securityDeposit && securityDeposit > 0) {
+      advanceStatus = "Paid";
+    } else if (advancePaid > 0) {
+      advanceStatus = "Partial";
+    } else {
+      advanceStatus = "Pending";
+    }
+
+    OperationsStore.updateResident(editingResident.id, {
+      name: editForm.name.trim(),
+      phone: editForm.phone.trim(),
+      whatsapp: cleanWhatsapp.startsWith("91") ? cleanWhatsapp : `91${cleanWhatsapp}`,
+      branchId: editForm.branchId,
+      roomNo: editForm.roomNo.trim(),
+      bedNo: editForm.bedNo.trim() || "Bed A",
+      admissionDate: editForm.admissionDate,
+      monthlyRent: Number(editForm.monthlyRent || 0),
+      securityDeposit,
+      advancePaid,
+      advanceStatus,
+      idType: editForm.idType,
+      idNumber: editForm.idNumber.trim(),
+      idProofUrl: editForm.idProofUrl,
+      permanentAddress: editForm.permanentAddress.trim(),
+      emergencyContactName: editForm.emergencyContactName.trim(),
+      emergencyContactPhone: editForm.emergencyContactPhone.trim(),
+      workplaceOrCollege: editForm.workplaceOrCollege.trim(),
+      bloodGroup: editForm.bloodGroup,
+      notes: editForm.notes.trim(),
+    });
+
+    setEditingResident(null);
+    loadResidents(selectedBranch);
   };
 
   const filteredResidents = residents.filter((r) => {
@@ -603,6 +710,16 @@ export default function ResidentsDirectoryPage() {
                 {/* Bottom Actions */}
                 <div className="space-y-2 pt-3 border-t border-slate-800/80">
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {/* Edit Resident Button */}
+                    <button
+                      onClick={() => openEditResident(res)}
+                      className="bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition cursor-pointer"
+                      title="Edit resident details"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+
                     {/* Kerala Police Form Export Button (Feature A) */}
                     <button
                       onClick={() => setPoliceModalResident(res)}
@@ -1538,6 +1655,270 @@ export default function ResidentsDirectoryPage() {
                 <Printer className="w-3.5 h-3.5" /> Print / Save PDF
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Resident Details Modal */}
+      {editingResident && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl relative">
+            <button
+              onClick={() => setEditingResident(null)}
+              className="absolute top-5 right-5 text-slate-400 hover:text-white p-1"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2 mb-1">
+              <Pencil className="w-5 h-5 text-amber-400" />
+              <span>Edit Resident Details</span>
+            </h2>
+            <p className="text-xs text-slate-400 mb-4">
+              Update profile, rent, deposit, ID proof, or contact info for <strong>{editingResident.name}</strong>. Changes sync automatically to Supabase.
+            </p>
+
+            <form onSubmit={handleSaveEditResident} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">PG Branch</label>
+                  <select
+                    value={editForm.branchId}
+                    onChange={(e) => setEditForm({ ...editForm, branchId: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Phone *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">WhatsApp</label>
+                  <input
+                    type="tel"
+                    value={editForm.whatsapp}
+                    onChange={(e) => setEditForm({ ...editForm, whatsapp: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Room No *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.roomNo}
+                    onChange={(e) => setEditForm({ ...editForm, roomNo: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Bed No</label>
+                  <input
+                    type="text"
+                    value={editForm.bedNo}
+                    onChange={(e) => setEditForm({ ...editForm, bedNo: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Admission Date</label>
+                  <input
+                    type="date"
+                    value={editForm.admissionDate}
+                    onChange={(e) => setEditForm({ ...editForm, admissionDate: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Monthly Rent (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editForm.monthlyRent}
+                    onChange={(e) => setEditForm({ ...editForm, monthlyRent: Number(e.target.value) })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Agreed Deposit (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editForm.securityDeposit}
+                    onChange={(e) => setEditForm({ ...editForm, securityDeposit: Number(e.target.value) })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Deposit Held (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editForm.advancePaid}
+                    onChange={(e) => setEditForm({ ...editForm, advancePaid: Number(e.target.value) })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">ID Type</label>
+                  <select
+                    value={editForm.idType}
+                    onChange={(e) => setEditForm({ ...editForm, idType: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="Aadhaar Card">Aadhaar Card</option>
+                    <option value="Driving License">Driving License</option>
+                    <option value="Passport">Passport</option>
+                    <option value="Voter ID">Voter ID</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">ID Number</label>
+                  <input
+                    type="text"
+                    value={editForm.idNumber}
+                    onChange={(e) => setEditForm({ ...editForm, idNumber: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">ID Card Photo</label>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 text-center cursor-pointer bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 rounded-xl px-3 py-2 font-semibold transition">
+                      <span>{editForm.idProofUrl ? "Replace Photo" : "Upload Photo"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleEditImageCapture}
+                        className="hidden"
+                      />
+                    </label>
+                    {editForm.idProofUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setEditForm({ ...editForm, idProofUrl: "" })}
+                        className="px-2.5 py-2 rounded-xl bg-rose-950/60 text-rose-300 border border-rose-500/30 cursor-pointer"
+                        title="Remove photo"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Workplace / College</label>
+                  <input
+                    type="text"
+                    value={editForm.workplaceOrCollege}
+                    onChange={(e) => setEditForm({ ...editForm, workplaceOrCollege: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Blood Group</label>
+                  <input
+                    type="text"
+                    value={editForm.bloodGroup}
+                    onChange={(e) => setEditForm({ ...editForm, bloodGroup: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Emergency Contact Name</label>
+                  <input
+                    type="text"
+                    value={editForm.emergencyContactName}
+                    onChange={(e) => setEditForm({ ...editForm, emergencyContactName: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Emergency Contact Phone</label>
+                  <input
+                    type="tel"
+                    value={editForm.emergencyContactPhone}
+                    onChange={(e) => setEditForm({ ...editForm, emergencyContactPhone: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">Permanent Address</label>
+                <input
+                  type="text"
+                  value={editForm.permanentAddress}
+                  onChange={(e) => setEditForm({ ...editForm, permanentAddress: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingResident(null)}
+                  className="px-4 py-2 rounded-xl text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-5 py-2 rounded-xl text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition cursor-pointer"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
