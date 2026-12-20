@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   ArrowRight,
   Phone,
+  Pencil,
 } from "lucide-react";
 import PortalNav from "@/components/portal/PortalNav";
 import {
@@ -41,6 +42,16 @@ export default function RoomsAndTokensPage() {
 
   // Modals
   const [showAddRoom, setShowAddRoom] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<{ room: PGRoom; isAuto: boolean } | null>(null);
+  const [editRoomForm, setEditRoomForm] = useState({
+    branchId: "palayam-hub",
+    roomNo: "",
+    floor: "1st Floor",
+    roomType: "Twin Sharing" as PGRoom["roomType"],
+    capacity: 2,
+    baseRent: 6500,
+    notes: "",
+  });
   const [showAddToken, setShowAddToken] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<BookingToken | null>(null);
   const [convertTarget, setConvertTarget] = useState<BookingToken | null>(null);
@@ -191,6 +202,40 @@ export default function RoomsAndTokensPage() {
   const handleDeleteRoom = (id: string) => {
     if (!confirm("Remove this room card from the grid?")) return;
     OperationsStore.deleteRoom(id);
+    loadData(selectedBranch);
+  };
+
+  const openEditRoom = (room: PGRoom, isAuto: boolean) => {
+    setEditingRoom({ room, isAuto });
+    setEditRoomForm({
+      branchId: room.branchId,
+      roomNo: room.roomNo,
+      floor: isAuto ? "1st Floor" : room.floor,
+      roomType: room.roomType,
+      capacity: room.capacity,
+      baseRent: room.baseRent,
+      notes: room.notes || "",
+    });
+  };
+
+  const handleSaveEditRoom = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRoom || !editRoomForm.roomNo.trim()) return;
+    const payload = {
+      branchId: editRoomForm.branchId,
+      roomNo: editRoomForm.roomNo.trim(),
+      floor: editRoomForm.floor.trim() || "Ground Floor",
+      roomType: editRoomForm.roomType,
+      capacity: Math.max(1, Number(editRoomForm.capacity) || 1),
+      baseRent: Number(editRoomForm.baseRent) || 0,
+      notes: editRoomForm.notes.trim(),
+    };
+    if (editingRoom.isAuto) {
+      OperationsStore.addRoom(payload);
+    } else {
+      OperationsStore.updateRoom(editingRoom.room.id, payload);
+    }
+    setEditingRoom(null);
     loadData(selectedBranch);
   };
 
@@ -479,15 +524,25 @@ export default function RoomsAndTokensPage() {
                         >
                           <Users className="w-3 h-3" /> Residents <ArrowRight className="w-3 h-3" />
                         </Link>
-                        {!isAuto && (
+                        <div className="flex items-center gap-1">
                           <button
-                            onClick={() => handleDeleteRoom(room.id)}
-                            className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
-                            title="Delete room"
+                            onClick={() => openEditRoom(room, isAuto)}
+                            className="text-slate-300 hover:text-amber-300 bg-slate-800/80 hover:bg-slate-800 border border-slate-700 px-2 py-1 rounded-lg flex items-center gap-1 font-semibold cursor-pointer transition"
+                            title="Edit room details"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
                           </button>
-                        )}
+                          {!isAuto && (
+                            <button
+                              onClick={() => handleDeleteRoom(room.id)}
+                              className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer"
+                              title="Delete room"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -704,6 +759,122 @@ export default function RoomsAndTokensPage() {
               <button type="submit" className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm cursor-pointer">
                 Save Room
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Room Modal */}
+      {editingRoom && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 relative">
+            <button onClick={() => setEditingRoom(null)} className="absolute top-5 right-5 text-slate-400 hover:text-white">
+              <X className="w-5 h-5" />
+            </button>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2 mb-1">
+              <Pencil className="w-4 h-4 text-amber-400" />
+              <span>Edit Room {editingRoom.room.roomNo}</span>
+            </h2>
+            <p className="text-xs text-slate-400 mb-4">
+              {editingRoom.isAuto
+                ? "This room was auto-detected from active residents. Saving will save your custom floor, type, capacity, and rent to Supabase."
+                : "Update room details. Changes sync automatically to Supabase."}
+            </p>
+            <form onSubmit={handleSaveEditRoom} className="space-y-3">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-300 block mb-1">PG Branch</label>
+                <select
+                  value={editRoomForm.branchId}
+                  onChange={(e) => setEditRoomForm({ ...editRoomForm, branchId: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-300 block mb-1">Room No *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editRoomForm.roomNo}
+                    onChange={(e) => setEditRoomForm({ ...editRoomForm, roomNo: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-300 block mb-1">Floor</label>
+                  <input
+                    type="text"
+                    value={editRoomForm.floor}
+                    onChange={(e) => setEditRoomForm({ ...editRoomForm, floor: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-300 block mb-1">Room Type</label>
+                  <select
+                    value={editRoomForm.roomType}
+                    onChange={(e) => setEditRoomForm({ ...editRoomForm, roomType: e.target.value as PGRoom["roomType"] })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  >
+                    <option value="Single">Single</option>
+                    <option value="Twin Sharing">Twin Sharing</option>
+                    <option value="Triple Sharing">Triple Sharing</option>
+                    <option value="Four Sharing">Four Sharing</option>
+                    <option value="Dormitory">Dormitory</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-300 block mb-1">Capacity (Beds)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editRoomForm.capacity}
+                    onChange={(e) => setEditRoomForm({ ...editRoomForm, capacity: Number(e.target.value) })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-300 block mb-1">Base Rent per Bed (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editRoomForm.baseRent}
+                  onChange={(e) => setEditRoomForm({ ...editRoomForm, baseRent: Number(e.target.value) })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-300 block mb-1">Notes (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={editRoomForm.notes}
+                  onChange={(e) => setEditRoomForm({ ...editRoomForm, notes: e.target.value })}
+                  placeholder="e.g. Attached bathroom, AC, balcony..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingRoom(null)}
+                  className="px-4 py-2 text-xs text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-5 py-2 rounded-xl text-sm cursor-pointer"
+                >
+                  Save Changes
+                </button>
+              </div>
             </form>
           </div>
         </div>
