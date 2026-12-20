@@ -71,6 +71,11 @@ function PaymentsContent() {
     notes: "",
   });
 
+  // Optional simple pro-rata calculator state
+  const [billingBasis, setBillingBasis] = useState<"full" | "prorata">("full");
+  const [proRataDays, setProRataDays] = useState<number>(15);
+  const [proRataBaseDays, setProRataBaseDays] = useState<number>(30);
+
   // Edit Payment Form
   const [editForm, setEditForm] = useState({
     amount: 0,
@@ -576,6 +581,142 @@ function PaymentsContent() {
                   </select>
                 </div>
               </div>
+
+              {/* Duplicate Collection Warning / Balance Banner */}
+              {formData.residentId && formData.monthFor.trim() && (() => {
+                const status = OperationsStore.getPendingBalanceForMonth(
+                  formData.residentId,
+                  formData.monthFor.trim()
+                );
+                if (status.paidAmount <= 0) return null;
+                const isFullyPaid = status.balanceRemaining <= 0;
+                return (
+                  <div
+                    className={`rounded-xl p-3 border text-xs leading-relaxed ${
+                      isFullyPaid
+                        ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
+                        : "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                    }`}
+                  >
+                    {isFullyPaid ? (
+                      <>
+                        <strong className="text-rose-300 block">
+                          ⚠ Already Recorded for {formData.monthFor}
+                        </strong>
+                        <span>
+                          ₹{status.paidAmount.toLocaleString("en-IN")} of ₹
+                          {status.monthlyRent.toLocaleString("en-IN")} is already recorded for this month. Please verify before saving to avoid a duplicate entry.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <strong className="text-amber-300 block">
+                          ℹ Partial Payment Already Recorded
+                        </strong>
+                        <span>
+                          ₹{status.paidAmount.toLocaleString("en-IN")} paid so far •{" "}
+                          <strong>₹{status.balanceRemaining.toLocaleString("en-IN")}</strong> balance remaining for {formData.monthFor}.
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Simple Optional Pro-Rata / Short-Stay Calculator */}
+              {formData.residentId && (() => {
+                const r = residents.find((res) => res.id === formData.residentId);
+                if (!r) return null;
+                const applyProRata = (days: number, baseDays: number) => {
+                  const safeBase = Math.max(1, baseDays || 30);
+                  const safeDays = Math.max(1, days || 1);
+                  const calc = Math.round((Number(r.monthlyRent) / safeBase) * safeDays);
+                  setFormData((prev) => ({
+                    ...prev,
+                    amount: calc,
+                    notes: `Pro-rated rent for ${safeDays}/${safeBase} days (Monthly rent ₹${Number(r.monthlyRent).toLocaleString("en-IN")})`,
+                  }));
+                };
+                return (
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-300">Stay Duration</span>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBillingBasis("full");
+                            setFormData((prev) => ({
+                              ...prev,
+                              amount: r.monthlyRent,
+                              notes: "",
+                            }));
+                          }}
+                          className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                            billingBasis === "full"
+                              ? "bg-emerald-500 text-slate-950"
+                              : "bg-slate-900 text-slate-400 border border-slate-800"
+                          }`}
+                        >
+                          Full Month
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBillingBasis("prorata");
+                            applyProRata(proRataDays, proRataBaseDays);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                            billingBasis === "prorata"
+                              ? "bg-amber-500 text-slate-950"
+                              : "bg-slate-900 text-slate-400 border border-slate-800"
+                          }`}
+                        >
+                          Partial / Days
+                        </button>
+                      </div>
+                    </div>
+                    {billingBasis === "prorata" && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">
+                            Days Stayed
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={31}
+                            value={proRataDays}
+                            onChange={(e) => {
+                              const d = Number(e.target.value);
+                              setProRataDays(d);
+                              applyProRata(d, proRataBaseDays);
+                            }}
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">
+                            Out of (Days)
+                          </label>
+                          <input
+                            type="number"
+                            min={28}
+                            max={31}
+                            value={proRataBaseDays}
+                            onChange={(e) => {
+                              const b = Number(e.target.value);
+                              setProRataBaseDays(b);
+                              applyProRata(proRataDays, b);
+                            }}
+                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">

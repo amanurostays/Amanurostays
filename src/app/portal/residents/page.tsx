@@ -81,6 +81,7 @@ export default function ResidentsDirectoryPage() {
 
   // Edit Resident Modal
   const [editingResident, setEditingResident] = useState<Resident | null>(null);
+  const [currentMonthLabel, setCurrentMonthLabel] = useState("");
   const [editForm, setEditForm] = useState({
     name: "",
     phone: "",
@@ -144,6 +145,7 @@ export default function ResidentsDirectoryPage() {
       admissionDate: prev.admissionDate || new Date().toISOString().slice(0, 10),
     }));
     const d = new Date();
+    setCurrentMonthLabel(d.toLocaleString("en-IN", { month: "long", year: "numeric" }));
     d.setDate(d.getDate() + 30);
     setNoticeFormDate(d.toISOString().slice(0, 10));
   }, []);
@@ -860,13 +862,48 @@ export default function ResidentsDirectoryPage() {
                       )}
                     </div>
 
-                    <Link
-                      href={`/portal/payments?resident=${res.id}`}
-                      className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
-                    >
-                      <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Collect Rent</span>
-                    </Link>
+                    {(() => {
+                      const alreadyPaidThisMonth =
+                        Boolean(currentMonthLabel) &&
+                        res.lastPaidMonth === currentMonthLabel &&
+                        res.paymentStatus === "Paid";
+                      const partialThisMonth =
+                        Boolean(currentMonthLabel) &&
+                        res.lastPaidMonth === currentMonthLabel &&
+                        res.paymentStatus === "Partial";
+                      return (
+                        <Link
+                          href={`/portal/payments?resident=${res.id}`}
+                          className={`border px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
+                            alreadyPaidThisMonth
+                              ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30"
+                              : partialThisMonth
+                              ? "bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30"
+                              : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+                          }`}
+                          title={
+                            alreadyPaidThisMonth
+                              ? `Rent already recorded for ${currentMonthLabel}`
+                              : partialThisMonth
+                              ? `Partial rent recorded for ${currentMonthLabel}`
+                              : "Collect rent payment"
+                          }
+                        >
+                          {alreadyPaidThisMonth ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <CreditCard className="w-3.5 h-3.5 text-amber-400" />
+                          )}
+                          <span>
+                            {alreadyPaidThisMonth
+                              ? `Paid (${currentMonthLabel.split(" ")[0].slice(0, 3)})`
+                              : partialThisMonth
+                              ? "Partial Paid"
+                              : "Collect Rent"}
+                          </span>
+                        </Link>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
