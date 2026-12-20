@@ -526,7 +526,7 @@ export default function ResidentsDirectoryPage() {
               }}
               className="bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5 text-emerald-400" />
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
               <span>Bulk Import CSV</span>
             </button>
 
@@ -542,7 +542,7 @@ export default function ResidentsDirectoryPage() {
               }}
               className="bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-amber-400" />
+              <Upload className="w-3.5 h-3.5 text-amber-400" />
               <span>Export CSV</span>
             </button>
 
@@ -1460,7 +1460,7 @@ export default function ResidentsDirectoryPage() {
             </button>
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Upload className="w-5 h-5 text-emerald-400" />
+                <Download className="w-5 h-5 text-emerald-400" />
                 <span>Bulk Import Residents (CSV)</span>
               </h2>
               <p className="text-xs text-slate-400 mt-1">
