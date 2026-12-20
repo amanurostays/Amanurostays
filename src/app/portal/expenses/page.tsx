@@ -48,6 +48,7 @@ export default function ExpensesPage() {
     accountRef: "",
     expectedAmount: 2500,
     dueDay: 10,
+    frequency: "bimonthly" as "monthly" | "bimonthly",
     autoPayEnabled: false,
     paymentMode: "UPI AutoPay" as RecurringBill["paymentMode"],
     notes: "",
@@ -106,6 +107,7 @@ export default function ExpensesPage() {
       accountRef: recurringForm.accountRef.trim(),
       expectedAmount: Number(recurringForm.expectedAmount) || 0,
       dueDay: Number(recurringForm.dueDay) || 1,
+      frequency: recurringForm.frequency,
       autoPayEnabled: recurringForm.autoPayEnabled,
       paymentMode: recurringForm.paymentMode,
       notes: recurringForm.notes.trim(),
@@ -119,6 +121,7 @@ export default function ExpensesPage() {
       accountRef: "",
       expectedAmount: 2500,
       dueDay: 10,
+      frequency: "bimonthly",
       autoPayEnabled: false,
       paymentMode: "UPI AutoPay",
       notes: "",
@@ -496,6 +499,15 @@ export default function ExpensesPage() {
                           <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
                             {branchLabel} • {bill.category}
                           </span>
+                          <span
+                            className={`ml-1.5 inline-block text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                              bill.frequency === "bimonthly"
+                                ? "bg-violet-500/20 text-violet-300 border border-violet-500/30"
+                                : "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                            }`}
+                          >
+                            {bill.frequency === "bimonthly" ? "Bi-Monthly" : "Monthly"}
+                          </span>
                           <h3 className="text-sm font-bold text-white mt-0.5">
                             {bill.provider}
                           </h3>
@@ -757,9 +769,14 @@ export default function ExpensesPage() {
                 </label>
                 <select
                   value={recurringForm.category}
-                  onChange={(e) =>
-                    setRecurringForm({ ...recurringForm, category: e.target.value as ExpenseCategory })
-                  }
+                  onChange={(e) => {
+                    const cat = e.target.value as ExpenseCategory;
+                    const autoFreq =
+                      cat === "Electricity (KSEB)" || cat === "Water & Sanitation"
+                        ? "bimonthly"
+                        : "monthly";
+                    setRecurringForm({ ...recurringForm, category: cat, frequency: autoFreq });
+                  }}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
                 >
                   {EXPENSE_CATEGORIES.map((cat) => (
@@ -768,6 +785,35 @@ export default function ExpensesPage() {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Billing Frequency *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRecurringForm({ ...recurringForm, frequency: "monthly" })}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      recurringForm.frequency === "monthly"
+                        ? "bg-sky-500 text-slate-950 border-sky-400"
+                        : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                    }`}
+                  >
+                    Monthly (e.g. Wi-Fi)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecurringForm({ ...recurringForm, frequency: "bimonthly" })}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      recurringForm.frequency === "bimonthly"
+                        ? "bg-violet-500 text-slate-950 border-violet-400"
+                        : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                    }`}
+                  >
+                    Bi-Monthly (KSEB / Water)
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">

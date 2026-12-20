@@ -215,6 +215,7 @@ export interface RecurringBill {
   accountRef?: string; // Consumer no. / Subscriber ID
   expectedAmount: number;
   dueDay: number; // 1–28 of each month
+  frequency?: "monthly" | "bimonthly"; // monthly (Wi-Fi) or bimonthly (KSEB, Water)
   autoPayEnabled: boolean; // Informational flag (UPI AutoPay / bank mandate)
   paymentMode: "UPI AutoPay" | "Bank Mandate" | "Manual UPI" | "Cash" | "Bank Transfer";
   lastPaidMonth?: string; // YYYY-MM
@@ -1591,7 +1592,18 @@ export class OperationsStore {
     if (!bill.active) return "Paused";
     const now = refDate || new Date();
     const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    if (bill.lastPaidMonth === currentMonth) return "Paid";
+    if (bill.lastPaidMonth) {
+      if (bill.lastPaidMonth === currentMonth) return "Paid";
+      if (bill.frequency === "bimonthly") {
+        const [py, pm] = bill.lastPaidMonth.split("-").map(Number);
+        if (py && pm) {
+          const monthsElapsed = (now.getFullYear() - py) * 12 + (now.getMonth() + 1 - pm);
+          if (monthsElapsed >= 0 && monthsElapsed < 2) {
+            return "Paid";
+          }
+        }
+      }
+    }
     const dayOfMonth = now.getDate();
     if (dayOfMonth > bill.dueDay) return "Overdue";
     if (bill.dueDay - dayOfMonth <= 5) return "Due Soon";

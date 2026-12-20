@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS public.pg_branches (
 -- Safely ensure new columns exist on older databases
 ALTER TABLE public.pg_branches ADD COLUMN IF NOT EXISTS house_rules TEXT;
 ALTER TABLE public.staff_schedules ADD COLUMN IF NOT EXISTS assigned_branch_ids JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.recurring_bills ADD COLUMN IF NOT EXISTS frequency TEXT DEFAULT 'monthly';
 
 -- Seed Initial PG Branches
 INSERT INTO public.pg_branches (id, name, locality, address, total_beds, status)
@@ -218,6 +219,7 @@ CREATE TABLE IF NOT EXISTS public.recurring_bills (
   account_ref TEXT,
   expected_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
   due_day INT NOT NULL DEFAULT 5,
+  frequency TEXT DEFAULT 'monthly', -- 'monthly', 'bimonthly'
   auto_pay_enabled BOOLEAN DEFAULT FALSE,
   payment_mode TEXT DEFAULT 'Manual UPI',
   last_paid_month TEXT,
