@@ -284,7 +284,7 @@ export default function PortalNav({
       {/* Navigation Links Bar */}
       <div className="border-t border-slate-800/80 bg-slate-950/60 backdrop-blur">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <nav className="flex space-x-1 sm:space-x-2 overflow-x-auto py-2 no-scrollbar">
+          <nav className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible py-2 no-scrollbar">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = pathname === item.href;
@@ -293,25 +293,14 @@ export default function PortalNav({
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
                     isActive
                       ? "bg-amber-400 text-slate-950 font-bold shadow-md shadow-amber-400/20"
                       : "text-slate-300 hover:text-white hover:bg-slate-800/70"
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${isActive ? "text-slate-950" : "text-slate-400"}`} />
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-slate-950" : "text-slate-400"}`} />
                   <span>{item.label}</span>
-                  {item.badge && (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        isActive
-                          ? "bg-slate-900 text-amber-300"
-                          : "bg-slate-800 text-slate-300 border border-slate-700"
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
                 </Link>
               );
             })}
