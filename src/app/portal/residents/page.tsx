@@ -458,7 +458,8 @@ export default function ResidentsDirectoryPage() {
   });
 
   return (
-    <div className="portal-theme min-h-screen bg-slate-950 text-slate-100 antialiased">
+    <div className="portal-theme min-h-screen bg-slate-950 text-slate-100 antialiased print:bg-white print:text-slate-900 print:min-h-0">
+      <div className={agreementResident || policeModalResident ? "print:hidden" : ""}>
       <PortalNav
         selectedBranch={selectedBranch}
         onBranchChange={handleBranchChange}
@@ -881,11 +882,12 @@ export default function ResidentsDirectoryPage() {
           </div>
         )}
       </main>
+      </div>
 
       {/* Feature A: Kerala Police Tenant Verification Form Modal (Printable) */}
       {policeModalResident && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white text-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative font-sans space-y-5">
+        <div className="printable-modal-backdrop fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="printable-modal-card bg-white text-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative font-sans space-y-5">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -1590,8 +1592,8 @@ export default function ResidentsDirectoryPage() {
 
       {/* Printable Rent Agreement & Digital Rule Acceptance Modal */}
       {agreementResident && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white text-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative space-y-4">
+        <div className="printable-modal-backdrop fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="printable-modal-card bg-white text-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative space-y-4">
             <button onClick={() => setAgreementResident(null)} className="print:hidden absolute top-5 right-5 text-slate-500 hover:text-slate-900">
               <X className="w-5 h-5" />
             </button>

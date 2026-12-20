@@ -61,3 +61,36 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Clean single-page printing for printable modals (Rent Agreement / Police Form) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body.has-printable-modal {
+    background: #ffffff !important;
+  }
+
+  .printable-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .printable-modal-card {
+    position: static !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
