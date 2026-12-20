@@ -259,6 +259,7 @@ export interface StaffSchedule {
   phone: string;
   whatsapp?: string;
   branchId: string;
+  assignedBranchIds?: string[]; // ["all"] or multiple PG branch IDs
   days: Weekday[]; // e.g. ["Mon", "Wed", "Fri"]
   timeSlot: string; // e.g. "09:00 AM - 12:00 PM"
   tasks: string; // e.g. "Common area, bathrooms, corridors"
@@ -1643,7 +1644,11 @@ export class OperationsStore {
       }
     }
     if (branchId && branchId !== "all") {
-      return list.filter((s) => s.branchId === branchId);
+      return list.filter((s) => {
+        if (s.branchId === branchId) return true;
+        const multi = s.assignedBranchIds || [];
+        return multi.includes("all") || multi.includes(branchId);
+      });
     }
     return list;
   }

@@ -59,6 +59,7 @@ export default function StaffRosterPage() {
     phone: "",
     whatsapp: "",
     branchId: "palayam-hub",
+    assignedBranchIds: ["palayam-hub"] as string[],
     days: ["Mon", "Wed", "Fri"] as Weekday[],
     timeSlot: "09:00 AM - 12:00 PM",
     tasks: "Common areas, bathrooms, corridors & waste disposal",
@@ -104,10 +105,38 @@ export default function StaffRosterPage() {
     }));
   };
 
+  const toggleBranchInForm = (branchId: string) => {
+    setFormData((prev) => {
+      if (branchId === "all") {
+        const isAllSelected = prev.assignedBranchIds.includes("all");
+        const fallback = branches[0]?.id || "palayam-hub";
+        return {
+          ...prev,
+          assignedBranchIds: isAllSelected ? [fallback] : ["all"],
+          branchId: fallback,
+        };
+      }
+      const withoutAll = prev.assignedBranchIds.filter((id) => id !== "all");
+      const exists = withoutAll.includes(branchId);
+      const next = exists
+        ? withoutAll.filter((id) => id !== branchId)
+        : [...withoutAll, branchId];
+      return {
+        ...prev,
+        assignedBranchIds: next,
+        branchId: next[0] || prev.branchId,
+      };
+    });
+  };
+
   const handleCreateSchedule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.staffName.trim() || !formData.phone.trim()) {
       alert("Please enter Staff Name and Phone Number.");
+      return;
+    }
+    if (formData.assignedBranchIds.length === 0) {
+      alert("Please select at least one PG branch (or All PGs).");
       return;
     }
     if (formData.days.length === 0) {
@@ -116,13 +145,17 @@ export default function StaffRosterPage() {
     }
     const cleanPhone = (formData.whatsapp || formData.phone).replace(/\D/g, "");
     const whatsapp = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
+    const primaryBranchId = formData.assignedBranchIds.includes("all")
+      ? branches[0]?.id || formData.branchId
+      : formData.assignedBranchIds[0];
 
     OperationsStore.addStaffSchedule({
       staffName: formData.staffName.trim(),
       role: formData.role.trim() || "Cleaning Staff",
       phone: formData.phone.trim(),
       whatsapp,
-      branchId: formData.branchId,
+      branchId: primaryBranchId,
+      assignedBranchIds: formData.assignedBranchIds,
       days: formData.days,
       timeSlot: formData.timeSlot.trim() || "09:00 AM - 12:00 PM",
       tasks: formData.tasks.trim(),
@@ -134,12 +167,14 @@ export default function StaffRosterPage() {
     });
 
     setShowAddModal(false);
+    const defaultBranch = selectedBranch !== "all" ? selectedBranch : branches[0]?.id || "palayam-hub";
     setFormData({
       staffName: "",
       role: "Cleaning Staff",
       phone: "",
       whatsapp: "",
-      branchId: selectedBranch !== "all" ? selectedBranch : "palayam-hub",
+      branchId: defaultBranch,
+      assignedBranchIds: selectedBranch === "all" ? ["all"] : [defaultBranch],
       days: ["Mon", "Wed", "Fri"],
       timeSlot: "09:00 AM - 12:00 PM",
       tasks: "Common areas, bathrooms, corridors & waste disposal",
@@ -202,10 +237,17 @@ export default function StaffRosterPage() {
     branches.find((b) => b.id === branchId)?.name.replace("Amanuro Stays - ", "") ||
     branchId;
 
+  const assignedBranchesLabel = (s: StaffSchedule) => {
+    const ids = s.assignedBranchIds || [];
+    if (ids.includes("all")) return `All PGs (${branches.length})`;
+    if (ids.length > 0) return ids.map(branchNameFor).join(", ");
+    return branchNameFor(s.branchId);
+  };
+
   const buildWhatsAppLink = (s: StaffSchedule) => {
     const clean = (s.whatsapp || s.phone).replace(/\D/g, "");
     const waNumber = clean.startsWith("91") ? clean : `91${clean}`;
-    const branch = branchNameFor(s.branchId);
+    const branch = assignedBranchesLabel(s);
     const msg = `Hi ${s.staffName}, reminder for your ${s.role} duty at *${branch}* (${s.timeSlot}). Tasks: ${s.tasks || "Regular cleaning & maintenance"}. Please confirm once done.`;
     return `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
   };
@@ -246,9 +288,11 @@ export default function StaffRosterPage() {
           </div>
           <button
             onClick={() => {
+              const fallback = selectedBranch !== "all" ? selectedBranch : branches[0]?.id || "palayam-hub";
               setFormData((prev) => ({
                 ...prev,
-                branchId: selectedBranch !== "all" ? selectedBranch : "palayam-hub",
+                branchId: fallback,
+                assignedBranchIds: selectedBranch === "all" ? ["all"] : [fallback],
               }));
               setShowAddModal(true);
             }}
@@ -381,8 +425,8 @@ export default function StaffRosterPage() {
                           {s.staffName}
                         </h3>
                         <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
-                          <Building2 className="w-3 h-3 text-amber-400" />
-                          {branchNameFor(s.branchId)}
+                          <Building2 className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span>{assignedBranchesLabel(s)}</span>
                         </p>
                       </div>
                       {isScheduledToday && s.active && (
@@ -694,22 +738,42 @@ export default function StaffRosterPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Assigned PG Branch *
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Assigned PG Branches * <span className="text-[10px] text-slate-500 font-normal">(select All or multiple)</span>
                 </label>
-                <select
-                  value={formData.branchId}
-                  onChange={(e) =>
-                    setFormData({ ...formData, branchId: e.target.value })
-                  }
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-sky-400"
-                >
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleBranchInForm("all")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      formData.assignedBranchIds.includes("all")
+                        ? "bg-amber-400 text-slate-950 border-amber-300"
+                        : "bg-slate-950 text-slate-300 border-slate-800 hover:text-white"
+                    }`}
+                  >
+                    All PGs
+                  </button>
+                  {branches.map((b) => {
+                    const isSelected =
+                      formData.assignedBranchIds.includes("all") ||
+                      formData.assignedBranchIds.includes(b.id);
+                    const shortName = b.name.replace("Amanuro Stays - ", "");
+                    return (
+                      <button
+                        type="button"
+                        key={b.id}
+                        onClick={() => toggleBranchInForm(b.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                          isSelected
+                            ? "bg-sky-500 text-slate-950 border-sky-400"
+                            : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                        }`}
+                      >
+                        {shortName}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

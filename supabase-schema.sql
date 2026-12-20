@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS public.pg_branches (
 
 -- Safely ensure new columns exist on older databases
 ALTER TABLE public.pg_branches ADD COLUMN IF NOT EXISTS house_rules TEXT;
+ALTER TABLE public.staff_schedules ADD COLUMN IF NOT EXISTS assigned_branch_ids JSONB DEFAULT '[]'::jsonb;
 
 -- Seed Initial PG Branches
 INSERT INTO public.pg_branches (id, name, locality, address, total_beds, status)
@@ -234,6 +235,7 @@ CREATE TABLE IF NOT EXISTS public.staff_schedules (
   phone TEXT NOT NULL,
   whatsapp TEXT,
   branch_id TEXT NOT NULL REFERENCES public.pg_branches(id) ON DELETE CASCADE,
+  assigned_branch_ids JSONB DEFAULT '[]'::jsonb,
   days JSONB DEFAULT '[]'::jsonb,
   time_slot TEXT,
   tasks TEXT,
