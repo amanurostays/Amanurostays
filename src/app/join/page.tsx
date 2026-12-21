@@ -1,26 +1,53 @@
 "use client";
 
 import React, { useState, useEffect, Suspense } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Building2,
   CheckCircle2,
-  Upload,
   User,
-  Phone,
-  Home,
-  Briefcase,
-  AlertCircle,
   Camera,
   ArrowRight,
   ShieldCheck,
   MessageCircle,
-  Calendar,
-  Sparkles,
+  AlertCircle,
 } from "lucide-react";
-import { OperationsStore, PGBranch } from "@/lib/operations-store";
+import {
+  OperationsStore,
+  PGBranch,
+  DEFAULT_HOUSE_RULES,
+} from "@/lib/operations-store";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { objToCamel, objToSnake } from "@/lib/supabase-sync";
+
+function compressImageToDataUrl(file: File, maxWidth = 1200, quality = 0.72): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => resolve(String(reader.result || ""));
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result || ""));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function JoinPageContent() {
   const searchParams = useSearchParams();
@@ -29,12 +56,15 @@ function JoinPageContent() {
   const [branches, setBranches] = useState<PGBranch[]>([]);
   const [submittedAppId, setSubmittedAppId] = useState<string | null>(null);
   const [idPreview, setIdPreview] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string>("");
+  const [photoProcessing, setPhotoProcessing] = useState(false);
 
   const [formData, setFormData] = useState({
     name: "",
     phone: "",
     whatsapp: "",
-    branchId: "palayam-hub",
+    branchId: "",
     permanentAddress: "",
     workplaceOrCollege: "",
     emergencyContactName: "",
@@ -43,7 +73,6 @@ function JoinPageContent() {
     idType: "Aadhaar Card" as "Aadhaar Card" | "Driving License" | "Passport" | "Voter ID",
     idNumber: "",
     idPhotoUrl: "",
-    roomPreference: "Double Sharing",
     plannedMoveInDate: "",
     notes: "",
     rulesAccepted: false,
@@ -51,133 +80,201 @@ function JoinPageContent() {
   });
 
   useEffect(() => {
-    const list = OperationsStore.getBranches();
-    setBranches(list);
-    if (preselectedBranch && list.some((b) => b.id === preselectedBranch)) {
-      setFormData((prev) => ({ ...prev, branchId: preselectedBranch }));
-    } else if (list.length > 0) {
-      setFormData((prev) => ({ ...prev, branchId: list[0].id }));
-    }
+    const today = new Date().toISOString().slice(0, 10);
     setFormData((prev) => ({
       ...prev,
-      plannedMoveInDate: prev.plannedMoveInDate || new Date().toISOString().slice(0, 10),
+      plannedMoveInDate: prev.plannedMoveInDate || today,
     }));
+
+    let active = true;
+    async function loadBranches() {
+      let list: PGBranch[] = OperationsStore.getBranches();
+      if (isSupabaseConfigured()) {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const { data, error } = await sb.from("pg_branches").select("*");
+          if (!error && Array.isArray(data) && data.length > 0) {
+            list = data.map((row) => objToCamel<PGBranch>(row as Record<string, unknown>));
+          }
+        }
+      }
+      if (!active) return;
+      setBranches(list);
+      const matched =
+        preselectedBranch && list.some((b) => b.id === preselectedBranch)
+          ? preselectedBranch
+          : list[0]?.id || "palayam-hub";
+      setFormData((prev) => ({ ...prev, branchId: prev.branchId || matched }));
+    }
+    void loadBranches();
+    return () => {
+      active = false;
+    };
   }, [preselectedBranch]);
 
-  // Handle Photo / ID Card file or Camera capture
-  const handleImageCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageCapture = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64 = reader.result as string;
-        setIdPreview(base64);
-        setFormData((prev) => ({ ...prev, idPhotoUrl: base64 }));
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setSubmitError("");
+    setPhotoProcessing(true);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setIdPreview(compressed);
+      setFormData((prev) => ({ ...prev, idPhotoUrl: compressed }));
+    } catch {
+      setSubmitError("Could not process the selected image. Please try another photo.");
+    } finally {
+      setPhotoProcessing(false);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError("");
+
+    if (!formData.branchId) {
+      setSubmitError("Please select your PG branch.");
+      return;
+    }
     if (!formData.name.trim() || !formData.phone.trim() || !formData.idNumber.trim()) {
-      alert("Please enter Name, Phone Number, and ID Number.");
+      setSubmitError("Please enter your Full Name, Phone Number, and ID Number.");
       return;
     }
-
     if (!formData.rulesAccepted || !formData.signatureName.trim()) {
-      alert("Please accept the property rules and type your full name as your digital signature.");
+      setSubmitError("Please tick the house rules checkbox and type your full name as your digital signature.");
       return;
     }
 
-    const app = OperationsStore.submitOnboarding({
+    setIsSubmitting(true);
+    const appId = `APP-${Math.floor(1000 + Math.random() * 9000)}`;
+    const submittedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
+    const cleanPhone = formData.phone.trim();
+    const cleanWa = (formData.whatsapp.trim() || cleanPhone).replace(/\D/g, "");
+
+    const payload = {
+      id: appId,
       branchId: formData.branchId,
       name: formData.name.trim(),
-      phone: formData.phone.trim(),
-      whatsapp: (formData.whatsapp.trim() || formData.phone.trim()).replace(/[^0-9]/g, ""),
+      phone: cleanPhone,
+      whatsapp: cleanWa,
       permanentAddress: formData.permanentAddress.trim(),
       workplaceOrCollege: formData.workplaceOrCollege.trim(),
       emergencyContactName: formData.emergencyContactName.trim(),
       emergencyContactPhone: formData.emergencyContactPhone.trim(),
       bloodGroup: formData.bloodGroup,
       idType: formData.idType,
-      idNumber: formData.idNumber.trim(),
+      idNumber: formData.idNumber.trim().toUpperCase(),
       idPhotoUrl: formData.idPhotoUrl,
-      roomPreference: formData.roomPreference,
-      plannedMoveInDate: formData.plannedMoveInDate,
+      roomPreference: "Assigned at office",
+      plannedMoveInDate: formData.plannedMoveInDate || new Date().toISOString().slice(0, 10),
+      status: "Pending Review" as const,
+      submittedAt,
       rulesAccepted: true,
       rulesAcceptedAt: new Date().toISOString(),
       signatureName: formData.signatureName.trim(),
       notes: formData.notes.trim(),
-    });
+    };
 
-    setSubmittedAppId(app.id);
+    try {
+      // Save directly to Supabase and WAIT for confirmation
+      if (isSupabaseConfigured()) {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const { error } = await sb
+            .from("onboarding_applications")
+            .upsert(objToSnake(payload), { onConflict: "id" });
+          if (error) {
+            setSubmitError(`Could not submit your form: ${error.message}. Please try again or contact management.`);
+            setIsSubmitting(false);
+            return;
+          }
+        }
+      }
+
+      // Mirror in localStorage so same-device admins see it immediately too
+      try {
+        const existing = JSON.parse(localStorage.getItem("amanuro_onboarding") || "[]");
+        const next = [payload, ...(Array.isArray(existing) ? existing : [])];
+        localStorage.setItem("amanuro_onboarding", JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors on mobile
+      }
+
+      setSubmittedAppId(appId);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? `Submission failed: ${err.message}`
+          : "Network error while submitting. Please check your connection and try again."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const selectedBranchObj = branches.find((b) => b.id === formData.branchId);
   const selectedBranchName = selectedBranchObj?.name || "Amanuro Stays";
   const branchPhone = selectedBranchObj?.phone || "+91 6282830532";
+  const houseRuleLines = (selectedBranchObj?.houseRules?.trim() || DEFAULT_HOUSE_RULES)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   const getWhatsAppMessageUrl = () => {
     const msg = encodeURIComponent(
-      `Hi Amanuro Stays, I have submitted my digital admission form for ${selectedBranchName}!\n\nApplication Reference: ${submittedAppId}\nName: ${formData.name}\nPhone: ${formData.phone}\nMove-in Date: ${formData.plannedMoveInDate}\nPreferred Room: ${formData.roomPreference}\n\nPlease review and confirm my room allocation.`
+      `Hi Amanuro Stays, I have submitted my admission details for ${selectedBranchName}!\n\nReference ID: ${submittedAppId}\nName: ${formData.name}\nPhone: ${formData.phone}\n\nPlease verify my details and complete room allocation.`
     );
-    const cleanPhone = branchPhone.replace(/[^0-9]/g, "");
+    const cleanPhone = branchPhone.replace(/\D/g, "");
     return `https://wa.me/${cleanPhone}?text=${msg}`;
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4 sm:px-6 antialiased selection:bg-amber-500/20 selection:text-amber-300">
       <div className="max-w-2xl mx-auto space-y-6">
-        {/* Brand Header */}
+        {/* Header */}
         <div className="text-center space-y-2">
-          <Link href="/" className="inline-flex items-center gap-2 group">
-            <div className="relative w-10 h-10 rounded-xl overflow-hidden bg-white border border-emerald-400/30 shadow-md">
-              <Image src="/amanuro-brand-logo.jpg" alt="Amanuro Stays" fill className="object-contain p-0.5" />
-            </div>
-            <span className="text-xl font-extrabold tracking-tight text-white group-hover:text-amber-400 transition">
-              AMANURO STAYS
-            </span>
-          </Link>
-          <h1 className="text-xl sm:text-2xl font-black text-white">Digital Resident Admission Form</h1>
-          <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">
-            Fill your basic details and snap your ID proof to fast-track your room check-in.
+          <div className="inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Amanuro Stays • Tenant Check-In Form</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-black text-white">
+            Submit Your Personal Details
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto">
+            Please fill in your personal, emergency contact, and ID verification details below. Room number, rent, and bed allocation will be completed by our office at check-in.
           </p>
         </div>
 
-        {/* Success Screen */}
         {submittedAppId ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-5 animate-in fade-in duration-300">
-            <div className="w-16 h-16 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-2xl flex items-center justify-center mx-auto shadow-lg shadow-emerald-500/10">
-              <CheckCircle2 className="w-9 h-9" />
+          /* Success Screen */
+          <div className="bg-slate-900 border border-emerald-500/30 rounded-3xl p-6 sm:p-8 text-center shadow-2xl space-y-5">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-8 h-8" />
             </div>
-
-            <div className="space-y-1">
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                Application Received
-              </span>
-              <h2 className="text-2xl font-extrabold text-white">Welcome, {formData.name}!</h2>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                Your admission application has been registered for <strong>{selectedBranchName}</strong>.
+            <div>
+              <h2 className="text-xl sm:text-2xl font-black text-white">
+                Details Submitted Successfully!
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                Thank you, <strong className="text-white">{formData.name}</strong>. Our office will verify your ID and assign your room &amp; bed during check-in.
               </p>
             </div>
 
-            <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-left space-y-2 max-w-md mx-auto">
-              <div className="flex items-center justify-between text-xs border-b border-slate-800/80 pb-2">
-                <span className="text-slate-400">Application Reference</span>
-                <span className="font-bold text-amber-300 text-sm tracking-wide">{submittedAppId}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs border-b border-slate-800/80 pb-2">
-                <span className="text-slate-400">PG Location</span>
-                <span className="font-medium text-slate-200">{selectedBranchName}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs border-b border-slate-800/80 pb-2">
-                <span className="text-slate-400">Room Preference</span>
-                <span className="font-medium text-slate-200">{formData.roomPreference}</span>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-left space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">Reference ID</span>
+                <span className="font-mono font-bold text-amber-400">{submittedAppId}</span>
               </div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">Move-in Date</span>
-                <span className="font-medium text-slate-200">{formData.plannedMoveInDate}</span>
+                <span className="text-slate-400">PG Branch</span>
+                <span className="font-medium text-slate-200">{selectedBranchName}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">Signed By</span>
+                <span className="font-medium text-emerald-400">
+                  ✓ {formData.signatureName}
+                </span>
               </div>
             </div>
 
@@ -186,7 +283,7 @@ function JoinPageContent() {
                 href={getWhatsAppMessageUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3.5 px-6 rounded-2xl text-sm shadow-xl shadow-emerald-600/20 transition hover:scale-101"
+                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3.5 px-6 rounded-2xl text-sm shadow-xl shadow-emerald-600/20 transition"
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>Notify Caretaker on WhatsApp</span>
@@ -201,72 +298,16 @@ function JoinPageContent() {
             </div>
           </div>
         ) : (
-          /* Admission Form */
+          /* Tenant-Only Form */
           <form
             onSubmit={handleSubmit}
             className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-7 shadow-2xl space-y-6"
           >
-            {/* Step 1: Location & Move-in */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-400 uppercase tracking-wider pb-1 border-b border-slate-800">
-                <Building2 className="w-4 h-4" />
-                <span>1. Select PG Branch & Room Type</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Preferred PG Hub *
-                  </label>
-                  <select
-                    value={formData.branchId}
-                    onChange={(e) => setFormData({ ...formData, branchId: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} ({b.locality})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Sharing Preference *
-                  </label>
-                  <select
-                    value={formData.roomPreference}
-                    onChange={(e) => setFormData({ ...formData, roomPreference: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
-                  >
-                    <option value="Single Room">Single Room (Premium)</option>
-                    <option value="Double Sharing">Double Sharing (2 Beds)</option>
-                    <option value="Triple Sharing">Triple Sharing (3 Beds)</option>
-                    <option value="Four Sharing">Four Sharing (Budget from ₹3,499)</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Planned Move-In Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.plannedMoveInDate}
-                    onChange={(e) => setFormData({ ...formData, plannedMoveInDate: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Step 2: Resident Personal Details */}
+            {/* Step 1: Personal Details */}
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-xs font-bold text-amber-400 uppercase tracking-wider pb-1 border-b border-slate-800">
                 <User className="w-4 h-4" />
-                <span>2. Resident Personal Information</span>
+                <span>1. Your Personal Details</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -385,17 +426,39 @@ function JoinPageContent() {
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
                   />
                 </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    PG Branch Joining *
+                  </label>
+                  <div className="relative flex items-center">
+                    <Building2 className="w-4 h-4 text-amber-400 absolute left-3.5 pointer-events-none" />
+                    <select
+                      value={formData.branchId}
+                      onChange={(e) => setFormData({ ...formData, branchId: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({b.locality})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Step 3: Government ID Scan & Upload */}
+            {/* Step 2: Government ID Verification */}
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs font-bold text-amber-400 uppercase tracking-wider pb-1 border-b border-slate-800">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>3. Government ID Verification & Photo</span>
+                  <span>2. Government ID Verification</span>
                 </div>
-                <span className="text-[10px] text-slate-500 font-normal lowercase">Required by Kerala Police</span>
+                <span className="text-[10px] text-slate-500 font-normal lowercase">
+                  Required by Kerala Police
+                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -405,7 +468,12 @@ function JoinPageContent() {
                   </label>
                   <select
                     value={formData.idType}
-                    onChange={(e) => setFormData({ ...formData, idType: e.target.value as any })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        idType: e.target.value as typeof formData.idType,
+                      })
+                    }
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
                   >
                     <option value="Aadhaar Card">Aadhaar Card</option>
@@ -429,30 +497,29 @@ function JoinPageContent() {
                   />
                 </div>
 
-                {/* ID Photo Scan / Upload */}
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Snap or Upload Photo of ID Card (Front)
                   </label>
 
-                  <div className="border-2 border-dashed border-slate-800 hover:border-amber-500/50 rounded-2xl p-4 text-center transition bg-slate-950/50 relative">
-                    {idPreview ? (
+                  <div className="border-2 border-dashed border-slate-800 hover:border-amber-500/50 rounded-2xl p-4 text-center transition bg-slate-950/50">
+                    {photoProcessing ? (
+                      <p className="text-xs text-amber-300 py-4">Optimizing photo for upload...</p>
+                    ) : idPreview ? (
                       <div className="space-y-3">
                         <div className="relative w-full max-w-xs h-40 mx-auto rounded-xl overflow-hidden border border-slate-700 shadow-md">
                           <img src={idPreview} alt="ID Card Preview" className="w-full h-full object-cover" />
                         </div>
-                        <div className="flex items-center justify-center gap-2">
-                          <label className="cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium transition">
-                            <span>Retake / Change Photo</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              capture="environment"
-                              onChange={handleImageCapture}
-                              className="hidden"
-                            />
-                          </label>
-                        </div>
+                        <label className="inline-block cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium transition">
+                          <span>Retake / Change Photo</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={handleImageCapture}
+                            className="hidden"
+                          />
+                        </label>
                       </div>
                     ) : (
                       <div className="space-y-2 py-2">
@@ -461,9 +528,6 @@ function JoinPageContent() {
                         </div>
                         <p className="text-xs text-slate-300 font-semibold">
                           Take a photo with your mobile camera or upload from gallery
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          Supports PNG, JPG, JPEG up to 10MB
                         </p>
                         <label className="inline-flex items-center gap-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs cursor-pointer shadow-md transition">
                           <Camera className="w-4 h-4" />
@@ -480,41 +544,30 @@ function JoinPageContent() {
                     )}
                   </div>
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Special Requests / Food Requirements (Optional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    placeholder="e.g. Vegetarian preference, late night check-in time..."
-                    value={formData.notes}
-                    onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"
-                  />
-                </div>
               </div>
             </div>
 
-            {/* Step 4: House Rules & Digital Signature */}
+            {/* Step 3: House Rules & Digital Signature */}
             <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 space-y-3">
               <div className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                4. House Rules &amp; Digital Agreement Acceptance
+                3. House Rules &amp; Digital Signature
               </div>
-              <ul className="text-[11px] text-slate-400 list-disc list-inside space-y-1">
-                <li>Monthly rent is due on or before the 5th of every month.</li>
-                <li>30-day prior notice is required before vacating for full security deposit refund.</li>
-                <li>Valid photo ID is mandatory for Kerala Police verification.</li>
-                <li>Smoking, alcohol, and disturbances inside PG premises are prohibited.</li>
-              </ul>
-              <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+              <ol className="text-[11px] text-slate-400 list-decimal list-inside space-y-1 leading-relaxed">
+                {houseRuleLines.map((rule, idx) => (
+                  <li key={idx}>{rule}</li>
+                ))}
+              </ol>
+              <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer pt-1">
                 <input
                   type="checkbox"
                   checked={formData.rulesAccepted}
                   onChange={(e) => setFormData({ ...formData, rulesAccepted: e.target.checked })}
                   className="mt-0.5 accent-amber-500"
                 />
-                <span>I have read and agree to the Amanuro Stays house rules and rental terms.</span>
+                <span>
+                  I have read and agree to the house rules of{" "}
+                  <strong>{selectedBranchName}</strong>.
+                </span>
               </label>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
@@ -531,17 +584,26 @@ function JoinPageContent() {
               </div>
             </div>
 
+            {/* Error Banner */}
+            {submitError && (
+              <div className="bg-rose-500/15 border border-rose-500/40 text-rose-200 rounded-xl p-3 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>{submitError}</span>
+              </div>
+            )}
+
             {/* Submit Button */}
-            <div className="pt-2">
+            <div className="pt-1">
               <button
                 type="submit"
-                className="w-full bg-gradient-to-r from-amber-500 via-amber-600 to-yellow-500 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-extrabold py-3.5 px-6 rounded-2xl text-sm sm:text-base shadow-xl shadow-amber-500/20 transition hover:scale-101 cursor-pointer flex items-center justify-center gap-2"
+                disabled={isSubmitting || photoProcessing}
+                className="w-full bg-gradient-to-r from-amber-500 via-amber-600 to-yellow-500 hover:from-amber-400 hover:to-amber-500 disabled:opacity-60 text-slate-950 font-extrabold py-3.5 px-6 rounded-2xl text-sm sm:text-base shadow-xl shadow-amber-500/20 transition cursor-pointer flex items-center justify-center gap-2"
               >
-                <span>Submit Digital Admission</span>
+                <span>{isSubmitting ? "Submitting..." : "Submit My Details"}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <p className="text-[11px] text-center text-slate-500 mt-2">
-                🔒 Your details are stored securely and used solely for tenant verification & stay records at Amanuro Stays.
+                Room number, bed allocation, and rent details will be completed by the office upon admission.
               </p>
             </div>
           </form>
@@ -553,7 +615,13 @@ function JoinPageContent() {
 
 export default function JoinPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center text-xs">Loading admission form...</div>}>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center text-xs">
+          Loading admission form...
+        </div>
+      }
+    >
       <JoinPageContent />
     </Suspense>
   );
